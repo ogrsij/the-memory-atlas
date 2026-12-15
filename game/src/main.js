@@ -125,8 +125,17 @@ function startEndless() {
 }
 
 function activeAlt() {
-  const alt = new Set();
-  for (const d of game.diffs) if (!game.found.has(d.id)) alt.add(d.id);
+  // Patch alpha per difference: 1 while unfound, then a short golden
+  // fade as the found detail heals back into the painting.
+  const alt = new Map();
+  const now = performance.now();
+  for (const d of game.diffs) {
+    if (!game.found.has(d.id)) alt.set(d.id, 1);
+    else {
+      const age = now - (game.foundAt.get(d.id) || 0);
+      if (age < 650) alt.set(d.id, 1 - age / 650);
+    }
+  }
   return alt;
 }
 
@@ -712,11 +721,11 @@ function pose(stageIndex, foundIds, opts = {}) {
 }
 
 if (shotMode === 'cover') {
-  pose(4, ['f-moon', 'f-lantern-a', 'f-sail'], { score: 2450, timeLeft: 161, hints: 2, chain: 3, message: 'Restored: the festival boat’s sail.  +175' });
+  pose(4, ['f-lantern-ur', 'f-window-l', 'f-moon'], { score: 2450, timeLeft: 161, hints: 2, chain: 3, message: 'Restored: the moon over the roofs.  +175' });
 } else if (shotMode === 'market') {
-  pose(2, ['m-sign', 'm-apples'], { score: 1180, timeLeft: 128, hints: 1, chain: 2, message: 'Restored: the crate of oranges.  +150' });
+  pose(2, ['m-oranges', 'm-clock'], { score: 1180, timeLeft: 128, hints: 1, chain: 2, message: 'Restored: the clock face.  +150' });
 } else if (shotMode === 'hint') {
-  pose(1, ['g-flower', 'g-rose'], { score: 960, timeLeft: 104, hints: 1, chain: 2, hintId: 'g-butterfly', message: 'The atlas glows near a changed detail…  −10 seconds' });
+  pose(1, ['g-can', 'g-pot-r'], { score: 960, timeLeft: 104, hints: 1, chain: 2, hintId: 'g-basket-l', message: 'The atlas glows near a changed detail…  −10 seconds' });
 } else if (shotMode === 'final') {
   game.screen = 'final';
   game.score = 8240;

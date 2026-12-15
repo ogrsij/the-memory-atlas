@@ -89,35 +89,53 @@ export function remainingCount(diffs, found) {
   return diffs.filter((d) => !found.has(d.id)).length;
 }
 
-// Pick `count` differences from a scene's candidate pool for one run.
-// Deterministic for a seed: the same seed always deals the same plate,
-// while a new expedition (or an Endless plate) reshuffles the hunt.
-// The pool is shuffled by the seed, then an exact backtracking search
-// deals the first combination that satisfies every spacing constraint
-// (centre distance and real hit-zone separation, grace included) —
-// there is no retry loop and no constraint-ignoring fallback. If a
-// pool could not satisfy the constraints at all, the search reports
-// it through `stats.fallbacks` and only then relaxes, widest first.
+// Pick `count` differences from a scene's candidate pool for one run,
+// in the scene's EASY / MEDIUM / HARD quota proportions, so every
+// plate mixes a few plain finds with details that melt into the
+// painting. Deterministic for a seed: the same seed always deals the
+// same plate, while a new expedition (or an Endless plate) reshuffles
+// the hunt. The pool is shuffled by the seed, then an exact
+// backtracking search deals the first combination that satisfies the
+// quota and every spacing constraint (centre distance and real
+// hit-zone separation, grace included) — there is no retry loop and
+// no constraint-ignoring fallback. If a pool could not satisfy the
+// constraints at all, the search reports it through
+// `stats.fallbacks` and only then relaxes, widest first.
 export function selectDiffs(scene, seed, stats = null) {
   const pool = scene.pool;
   const count = scene.count;
+  const quota = scene.quota || null;
   const rnd = mulberry((seed * 2654435761) >>> 0);
   const order = pool.map((d, i) => [rnd(), i, d]).sort((a, b) => a[0] - b[0]).map((e) => e[2]);
 
-  const deal = (compatible) => {
+  const deal = (compatible, useQuota = true) => {
     const picked = [];
+    const left = quota && useQuota ? { ...quota } : null;
+    // Remaining candidates per level, for pruning dead branches.
+    const remain = {};
+    for (const d of order) remain[d.level] = (remain[d.level] || 0) + 1;
     const search = (idx) => {
       if (picked.length === count) return true;
       if (idx >= order.length) return false;
-      // Prune: not enough candidates left to fill the plate.
+      // Prune: not enough candidates left to fill the plate / quota.
       if (picked.length + (order.length - idx) < count) return false;
+      if (left) {
+        for (const lv of Object.keys(left)) {
+          if (left[lv] > (remain[lv] || 0)) return false;
+        }
+      }
       const d = order[idx];
-      if (picked.every((p) => compatible(p, d))) {
+      remain[d.level]--;
+      if ((!left || left[d.level] > 0) && picked.every((p) => compatible(p, d))) {
         picked.push(d);
+        if (left) left[d.level]--;
         if (search(idx + 1)) return true;
         picked.pop();
+        if (left) left[d.level]++;
       }
-      return search(idx + 1);
+      const ok = search(idx + 1);
+      remain[d.level]++;
+      return ok;
     };
     return search(0) ? picked : null;
   };
@@ -125,9 +143,11 @@ export function selectDiffs(scene, seed, stats = null) {
   let picked = deal(diffsCompatible);
   if (!picked) {
     if (stats) stats.fallbacks = (stats.fallbacks || 0) + 1;
-    // Relax only the zone gap (keep centre spacing), then everything.
+    // Relax only the zone gap (keep centre spacing and quota), then
+    // the quota, then everything. Pools are audited so this never runs.
     picked = deal((a, b) => Math.hypot(a.x - b.x, a.y - b.y) >= 78)
-      || deal(() => true)
+      || deal(diffsCompatible, false)
+      || deal(() => true, false)
       || order.slice(0, count);
   }
   // Stable plate order (top-left to bottom-right) for the FOUND dots.

@@ -1,275 +1,275 @@
-// THE MEMORY ATLAS v4 — the five atlas plates.
+// THE MEMORY ATLAS v5 — the five atlas plates.
 //
 // Art direction: each plate is one shared gouache painting (a vintage
 // travel-poster plate in assets/, generated for this game and drawn
-// identically on both sides) plus a layer of small painted objects
-// from sprites.js. A difference is one sprite whose altered state
-// differs from its original — colour, pattern, count, position, or
-// presence. The background is never drawn twice or varied, so the
-// two plates can only differ where a sprite differs; finding a
-// difference removes it from the `alt` set and the altered plate
-// heals back to the original, pixel for pixel.
+// identically on both sides). A difference is a patch of the
+// painting's own pixels transformed in place (see patches.js): a
+// lantern's hue turned, a window's light put out, a floating lantern
+// cloned away by the river beside it. No foreign object is ever drawn
+// on the painting, so a changed detail keeps the brush grain, light
+// and texture of everything around it, and the original plate alone
+// gives no hint where the differences hide. Finding one fades its
+// patch out and the altered plate heals back to the original, pixel
+// for pixel.
 //
-// Each scene deals `count` differences from its `pool` per run. A
-// diff's x/y is its centre (hint + spacing), `zones` are the generous
-// hit areas covering the detail in both states, and `marker` is the
-// ring drawn when found — sized to the detail itself.
+// Each scene deals `count` differences from its `pool` per run, in
+// the EASY / MEDIUM / HARD proportions of its `quota`. A diff's x/y
+// is its centre (hint + spacing), `zones` are the generous hit areas
+// covering the detail, and `marker` is the ring drawn when found.
 
-import { drawSprite } from './sprites.js';
+import { buildPatch, renderPlate } from './patches.js';
 import { paperGrain, vignette } from './paint.js';
 
 export const PLATE_W = 592;
 export const PLATE_H = 470;
 
-// Plate paintings, preloaded once. The render loop redraws every
-// frame, so a plate simply appears when its painting arrives; until
-// then the paper colour stands in.
-const plateImages = {};
+// Plate paintings, preloaded and pre-rendered once. Until a painting
+// arrives the paper colour stands in; patches are derived from the
+// pre-rendered pixels the moment it lands.
+const plates = {};
 if (typeof Image !== 'undefined') {
   for (const id of ['harbor', 'garden', 'market', 'observatory', 'festival']) {
     const img = new Image();
+    img.onload = () => { plates[id] = renderPlate(img, PLATE_W, PLATE_H); };
     img.src = `assets/${id}.jpg`;
-    plateImages[id] = img;
   }
 }
 
-function plate(id, grainSeed, pool) {
+const patchCache = new Map();
+function patchFor(sceneId, diff) {
+  const key = `${sceneId}:${diff.id}`;
+  if (!patchCache.has(key)) patchCache.set(key, buildPatch(plates[sceneId], diff));
+  return patchCache.get(key);
+}
+
+// alt: Map of difference id -> patch alpha (1 while unfound, fading
+// to 0 in the moment after it is found and the memory heals).
+function plate(scene) {
   return (ctx, alt) => {
-    const img = plateImages[id];
-    if (img && img.complete && img.naturalWidth > 0) {
-      ctx.drawImage(img, 0, 0, PLATE_W, PLATE_H);
+    const p = plates[scene.id];
+    if (p) {
+      ctx.drawImage(p.canvas, 0, 0);
+      for (const d of scene.pool) {
+        const alpha = alt.get ? alt.get(d.id) : (alt.has(d.id) ? 1 : 0);
+        if (!alpha) continue;
+        const patch = patchFor(scene.id, d);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(patch.canvas, patch.x, patch.y);
+        ctx.restore();
+      }
     } else {
       ctx.fillStyle = '#e9dcbc';
       ctx.fillRect(0, 0, PLATE_W, PLATE_H);
     }
-    // Sprites in painter's order so nearer objects overlap farther ones.
-    const ordered = [...pool].sort((a, b) => a.y - b.y);
-    for (const d of ordered) drawSprite(ctx, d.sprite, alt.has(d.id));
-    paperGrain(ctx, PLATE_W, PLATE_H, grainSeed, 0.03);
+    paperGrain(ctx, PLATE_W, PLATE_H, scene.grainSeed, 0.03);
     vignette(ctx, PLATE_W, PLATE_H);
   };
 }
 
-// A pool entry: game data (centre, hit radius, kind, label, marker)
-// plus the sprite that paints it. The sprite defaults to the centre.
-function diff(id, x, y, r, kind, label, sprite, extra = {}) {
+// A pool entry: centre, hit radius, kind, difficulty, label, and the
+// patch that alters the painting there. rx/ry size the patch ellipse.
+function diff(id, x, y, r, kind, level, label, patch, extra = {}) {
   return {
-    id, x, y, r, kind, label,
-    marker: extra.marker || { x, y, r: Math.max(18, r - 5) },
+    id, x, y, r, kind, level, label, patch,
+    marker: extra.marker || { x, y, r: Math.max(16, r - 6) },
     ...(extra.zones ? { zones: extra.zones } : {}),
-    sprite: { x, y, ...sprite },
   };
 }
+
+const WARM = { h: [12, 62], sMin: 0.32 };
+const LIT = { h: [22, 68], sMin: 0.22, lMin: 0.42 };
+const PINK = { h: [298, 356], sMin: 0.18 };
 
 export const SCENES = [
   {
     id: 'harbor', chapter: 'CHAPTER 01', name: 'THE SLEEPING HARBOR',
     place: 'A Mediterranean port at morning', seconds: 120, count: 5,
+    quota: { EASY: 3, MEDIUM: 2, HARD: 0 }, grainSeed: 11,
     story: 'The harbour woke before the town did, gulls stitching the sky to the sea.',
     pool: [
-      diff('h-flag', 168, 246, 30, 'COLOR', 'the harbour flag',
-        { type: 'flag', s: 26, color: '#c0392b', alt: { color: '#2e8b8b' } }),
-      diff('h-gull', 330, 92, 28, 'MISSING', 'a gull over the bay',
-        { type: 'gull', s: 26, alt: null }),
-      diff('h-pot', 92, 344, 30, 'MISSING', 'the flower pot on the quay',
-        { type: 'pot', s: 26, flower: '#d95f76', alt: null }),
-      diff('h-sail', 452, 428, 38, 'COLOR', 'the nearest sail',
-        { type: 'boat', s: 32, emblem: '#c0392b', pennant: '#2e8b8b', alt: { emblem: '#2e6f8e' } },
-        { zones: [{ x: 414, y: 388, w: 78, h: 84 }] }),
-      diff('h-barrel', 238, 330, 28, 'COLOR', 'the barrel’s iron bands',
-        { type: 'barrel', s: 24, band: '#4a4a52', alt: { band: '#b5452f' } }),
-      diff('h-buoy', 520, 430, 28, 'COLOR', 'the harbour buoy',
-        { type: 'buoy', s: 24, color: '#c0392b', alt: { color: '#2e8b8b' } }),
-      diff('h-kite', 452, 120, 32, 'COLOR', 'a kite over the roofs',
-        { type: 'kite', s: 20, color: '#c65a44', bow: '#2e8b8b', alt: { color: '#e8a13c' } },
-        { zones: [{ x: 424, y: 92, w: 58, h: 96 }] }),
-      diff('h-anchor', 316, 330, 30, 'MISSING', 'the old anchor',
-        { type: 'anchor', s: 24, rope: true, alt: null }),
-      diff('h-cat', 58, 306, 28, 'EXTRA', 'a cat on the harbour wall',
-        { type: 'cat', s: 22, color: '#4a3a30', collar: '#c0392b', orig: null }),
-      diff('h-lamp', 532, 188, 26, 'MISSING', 'the lighthouse lamp’s gleam',
-        { type: 'sparkle', s: 20, alt: null }),
-      diff('h-banner', 252, 264, 26, 'PATTERN', 'a balcony banner',
-        { type: 'banner', s: 20, color: '#2e8b8b', pattern: 'stripes', alt: { pattern: 'diamond' } },
-        { zones: [{ x: 232, y: 232, w: 42, h: 66 }] }),
-      diff('h-crate', 162, 374, 32, 'POSITION', 'the crate of oranges',
-        { type: 'crate', s: 26, alt: { dx: 36 } },
-        { zones: [{ x: 128, y: 340, w: 104, h: 62 }] }),
+      diff('h-roof', 60, 270, 34, 'COLOR', 'EASY', 'a terracotta roof',
+        { op: 'hue', deg: 42, rx: 52, ry: 20, sel: { h: [8, 48], sMin: 0.28 } }),
+      diff('h-sail', 191, 401, 32, 'COLOR', 'EASY', 'the nearest sail',
+        { op: 'hue', deg: 150, rx: 24, ry: 34, sel: { lMin: 0.6, sMin: 0.06 } }),
+      diff('h-facade', 319, 294, 34, 'COLOR', 'EASY', 'a yellow house',
+        { op: 'hue', deg: -40, rx: 34, ry: 32, sel: { h: [32, 62], sMin: 0.22 } }),
+      diff('h-gull', 369, 83, 20, 'MISSING', 'MEDIUM', 'a gull over the bay',
+        { op: 'remove', dx: 0, dy: 30, rx: 18, ry: 11 }),
+      diff('h-boat-r', 554, 353, 26, 'MISSING', 'MEDIUM', 'a sailboat by the point',
+        { op: 'remove', dx: 0, dy: 34, rx: 22, ry: 30 }),
+      diff('h-sun', 527, 79, 30, 'COLOR', 'EASY', 'the morning sun',
+        { op: 'hue', deg: -20, satMul: 1.7, rx: 34, ry: 30, sel: { h: [25, 65], sMin: 0.12, lMin: 0.45 } }),
+      diff('h-lamp', 516, 196, 20, 'COLOR', 'MEDIUM', 'the lighthouse lamp',
+        { op: 'light', factor: 0.45, rx: 15, ry: 20, sel: { lMin: 0.45 } }),
+      diff('h-boat-shift', 465, 343, 24, 'POSITION', 'MEDIUM', 'a small boat',
+        { op: 'shift', dx: 28, dy: 0, rx: 24, ry: 28 }),
+      diff('h-shutter', 18, 318, 22, 'COLOR', 'MEDIUM', 'the blue shutters',
+        { op: 'light', factor: 0.48, rx: 19, ry: 28, sel: { h: [140, 265], sMin: 0.02, lMin: 0.22 } }),
+      diff('h-laundry', 197, 307, 22, 'MISSING', 'MEDIUM', 'the laundry line',
+        { op: 'remove', dx: 36, dy: 0, rx: 20, ry: 13 }),
+      diff('h-pot', 70, 306, 18, 'MISSING', 'MEDIUM', 'a pot on the balcony',
+        { op: 'remove', dx: -26, dy: 0, rx: 14, ry: 13 }),
+      diff('h-chimney', 260, 256, 18, 'MISSING', 'MEDIUM', 'a chimney',
+        { op: 'remove', dx: 28, dy: -6, rx: 12, ry: 16 }),
     ],
   },
   {
     id: 'garden', chapter: 'CHAPTER 02', name: 'THE GLASS GARDEN',
     place: 'A conservatory after rain', seconds: 150, count: 7,
+    quota: { EASY: 3, MEDIUM: 3, HARD: 1 }, grainSeed: 28,
     story: 'After the rain, the glass garden held its breath and glowed.',
     pool: [
-      diff('g-butterfly', 424, 166, 30, 'MISSING', 'the butterfly',
-        { type: 'butterfly', s: 20, color: '#7a6fc0', alt: null }),
-      diff('g-flower', 140, 336, 30, 'COLOR', 'the tall pink bloom',
-        { type: 'pot', s: 28, flower: '#e58bb1', alt: { flower: '#8a6fc9' } }),
-      diff('g-rose', 452, 336, 30, 'COLOR', 'the red rose',
-        { type: 'pot', s: 28, flower: '#c0392b', blooms: 6, alt: { flower: '#f3e8d2' } }),
-      diff('g-can', 178, 428, 34, 'COLOR', 'the watering can',
-        { type: 'wateringCan', s: 28, color: '#7d9b8a', alt: { color: '#b87347' } },
-        { zones: [{ x: 140, y: 392, w: 96, h: 66 }] }),
-      diff('g-mushroom', 520, 428, 28, 'EXTRA', 'a toadstool by the monstera',
-        { type: 'mushroom', s: 24, spots: 4, orig: null }),
-      diff('g-snail', 296, 404, 28, 'MISSING', 'a snail on the path',
-        { type: 'snail', s: 24, alt: null }),
-      diff('g-tag', 244, 344, 20, 'PATTERN', 'the plant name tag',
-        { type: 'tag', s: 19, pattern: 'flower', alt: { pattern: 'leaf' } }),
-      diff('g-frog', 392, 452, 28, 'EXTRA', 'a frog on the warm stones',
-        { type: 'frog', s: 24, orig: null }),
-      diff('g-lantern', 150, 118, 28, 'COLOR', 'a hanging lantern',
-        { type: 'lantern', s: 24, color: '#e8a13c', tassels: 1, alt: { color: '#d95f76' } }),
-      diff('g-moth', 214, 182, 28, 'COLOR', 'a second butterfly',
-        { type: 'butterfly', s: 19, color: '#e8873a', alt: { color: '#4a7fb5' } }),
-      diff('g-pot', 352, 300, 26, 'MISSING', 'a pot by the path',
-        { type: 'pot', s: 22, flower: '#f2a65a', blooms: 4, alt: null }),
-      diff('g-succulent', 62, 434, 26, 'SHAPE', 'the succulent’s blooms',
-        { type: 'pot', s: 22, flower: '#e58bb1', blooms: 3, leaf: '#7fae8e', alt: { blooms: 7 } }),
+      diff('g-can', 118, 408, 32, 'COLOR', 'EASY', 'the watering can',
+        { op: 'light', factor: 0.58, rx: 36, ry: 30, sel: { h: [70, 200], sMin: 0.02, lMin: 0.18, lMax: 0.85 } }),
+      diff('g-pot-r', 463, 349, 36, 'COLOR', 'EASY', 'the pink blooms',
+        { op: 'hue', deg: 95, rx: 46, ry: 42, sel: { h: [290, 360], sMin: 0.08 } }),
+      diff('g-basket-r', 467, 214, 32, 'COLOR', 'EASY', 'the hanging basket’s flowers',
+        { op: 'scale', k: 0.76, rx: 34, ry: 38 }),
+      diff('g-basket-l', 38, 198, 34, 'SHAPE', 'MEDIUM', 'the hanging basket',
+        { op: 'scale', k: 0.74, rx: 38, ry: 48 }),
+      diff('g-door', 304, 218, 36, 'COLOR', 'MEDIUM', 'the far doorway',
+        { op: 'light', factor: 0.68, rx: 34, ry: 52, sel: { lMin: 0.42 } }),
+      diff('g-monstera', 536, 388, 34, 'COLOR', 'MEDIUM', 'the monstera leaves',
+        { op: 'light', factor: 0.6, rx: 42, ry: 42, sel: { h: [60, 170], sMin: 0.06, lMin: 0.15 } }),
+      diff('g-pane', 520, 120, 26, 'COLOR', 'HARD', 'a glass pane',
+        { op: 'light', factor: 0.78, rx: 28, ry: 38, sel: { lMin: 0.5 } }),
+      diff('g-pot-l', 150, 332, 34, 'COLOR', 'EASY', 'the pink blooms',
+        { op: 'hue', deg: -85, rx: 44, ry: 42, sel: PINK }),
+      diff('g-fern', 72, 357, 34, 'COLOR', 'MEDIUM', 'the fern',
+        { op: 'light', factor: 0.6, rx: 42, ry: 44, sel: { h: [55, 175], sMin: 0.05, lMin: 0.15 } }),
+      diff('g-palm', 400, 246, 32, 'SHAPE', 'MEDIUM', 'the palm',
+        { op: 'flip', rx: 38, ry: 36 }),
+      diff('g-tools', 125, 419, 28, 'MISSING', 'HARD', 'the gardening tools',
+        { op: 'remove', dx: 44, dy: 0, rx: 38, ry: 24 }),
+      diff('g-pot-cl', 177, 354, 22, 'COLOR', 'HARD', 'a terracotta pot',
+        { op: 'hue', deg: 95, rx: 16, ry: 22, sel: { h: [8, 42], sMin: 0.22 } }),
+      diff('g-arch', 101, 202, 30, 'COLOR', 'HARD', 'the arched window',
+        { op: 'light', factor: 0.76, rx: 25, ry: 46, sel: { lMin: 0.48 } }),
     ],
   },
   {
     id: 'market', chapter: 'CHAPTER 03', name: 'THE SUNDAY MARKET',
     place: 'Stalls under a late sun', seconds: 180, count: 8,
+    quota: { EASY: 2, MEDIUM: 4, HARD: 2 }, grainSeed: 45,
     story: 'Sunday smelled of oranges, warm bread, and somebody’s honey.',
     pool: [
-      diff('m-banner', 300, 70, 30, 'PATTERN', 'the middle bunting flag',
-        { type: 'pennant', s: 26, color: '#d9a441', alt: { dot: true } },
-        { zones: [{ x: 272, y: 40, w: 58, h: 62 }] }),
-      diff('m-sign', 150, 238, 32, 'SHAPE', 'the hanging sign',
-        { type: 'sign', s: 26, symbol: 'flower', alt: { symbol: 'star' } }),
-      diff('m-apples', 98, 396, 36, 'COLOR', 'the crate of oranges',
-        { type: 'crate', s: 30, alt: { contents: ['#c0392b', '#8fae4c', '#d94f3d'] } },
-        { zones: [{ x: 58, y: 356, w: 82, h: 72 }] }),
-      diff('m-bottle', 238, 330, 28, 'MISSING', 'a teal bottle',
-        { type: 'bottle', s: 24, color: '#2e8b8b', label: '#e8a13c', alt: null },
-        { zones: [{ x: 220, y: 300, w: 38, h: 62 }] }),
-      diff('m-lantern', 472, 250, 30, 'COLOR', 'the stall lantern',
-        { type: 'lantern', s: 26, color: '#e8a13c', tassels: 1, alt: { color: '#2e8b8b' } }),
-      diff('m-basket', 330, 428, 34, 'EXTRA', 'a basket in the square',
-        { type: 'basket', s: 28, orig: null },
-        { zones: [{ x: 296, y: 384, w: 70, h: 80 }] }),
-      diff('m-crate', 520, 404, 34, 'POSITION', 'the crate by the bread stall',
-        { type: 'crate', s: 28, contents: ['#e0aa6e', '#c98f4e', '#e8bd84'], alt: { dx: -38 } },
-        { zones: [{ x: 446, y: 368, w: 112, h: 66 }] }),
-      diff('m-jar', 392, 330, 28, 'COLOR', 'the honey jar’s lid',
-        { type: 'jar', s: 24, bee: true, alt: { lid: '#2e8b8b' } }),
-      diff('m-pinwheel', 212, 150, 28, 'SHAPE', 'the pinwheel',
-        { type: 'pinwheel', s: 24, angle: 0.4, alt: { angle: 1.25 } },
-        { zones: [{ x: 182, y: 118, w: 62, h: 92 }] }),
-      diff('m-balloon', 454, 96, 30, 'COLOR', 'a balloon over the square',
-        { type: 'balloon', s: 20, color: '#c24a3a', alt: { color: '#2e8b8b', stripe: true } },
-        { zones: [{ x: 428, y: 66, w: 54, h: 96 }] }),
-      diff('m-hat', 152, 452, 28, 'PATTERN', 'the straw hat',
-        { type: 'hat', s: 26, band: '#b5452f', alt: { flower: true } }),
-      diff('m-cat', 296, 300, 28, 'MISSING', 'the market cat',
-        { type: 'cat', s: 22, color: '#8a5a36', collar: '#2e8b8b', alt: null }),
-      diff('m-bread', 548, 320, 30, 'PATTERN', 'the bread crate',
-        { type: 'crate', s: 26, contents: ['#e0aa6e', '#d49a58', '#e8bd84'], alt: { contents: ['#a86a34', '#8a5526', '#b57a3e'] } },
-        { zones: [{ x: 512, y: 288, w: 76, h: 60 }] }),
-      diff('m-flag', 84, 120, 28, 'COLOR', 'a flag on the corner house',
-        { type: 'flag', s: 24, color: '#2e6f8e', alt: { color: '#d94f3d', stripe: true } }),
+      diff('m-oranges', 101, 427, 34, 'COLOR', 'EASY', 'the crate of oranges',
+        { op: 'hue', deg: 55, rx: 40, ry: 30, sel: { h: [14, 52], sMin: 0.38 } }),
+      diff('m-canopy-l', 86, 234, 38, 'COLOR', 'EASY', 'a striped canopy',
+        { op: 'hue', deg: 38, rx: 54, ry: 27, sel: { h: [0, 58], sMin: 0.28 } }),
+      diff('m-clock', 359, 93, 22, 'SHAPE', 'MEDIUM', 'the clock face',
+        { op: 'flip', rx: 17, ry: 19 }),
+      diff('m-bouquet', 270, 330, 28, 'COLOR', 'MEDIUM', 'the flower bouquet',
+        { op: 'light', factor: 0.58, rx: 27, ry: 31, sel: { sMin: 0.05, lMin: 0.2 } }),
+      diff('m-bread', 553, 325, 32, 'COLOR', 'MEDIUM', 'the bread loaves',
+        { op: 'sat', factor: 0.22, rx: 38, ry: 27, sel: { h: [18, 55], sMin: 0.2 } }),
+      diff('m-shutter-l', 36, 133, 26, 'COLOR', 'MEDIUM', 'the blue shutters',
+        { op: 'light', factor: 0.52, rx: 17, ry: 36, sel: { h: [140, 265], sMin: 0.02, lMin: 0.22 } }),
+      diff('m-dormer', 99, 83, 20, 'COLOR', 'HARD', 'a dormer window',
+        { op: 'light', factor: 0.55, rx: 15, ry: 19, sel: { lMin: 0.38 } }),
+      diff('m-shutter-r', 568, 164, 24, 'COLOR', 'HARD', 'the green shutters',
+        { op: 'light', factor: 0.52, rx: 17, ry: 31, sel: { h: [55, 175], sMin: 0.02, lMin: 0.22 } }),
+      diff('m-canopy-m', 180, 240, 34, 'COLOR', 'EASY', 'a striped canopy',
+        { op: 'hue', deg: -70, rx: 46, ry: 23, sel: { h: [0, 58], sMin: 0.28 } }),
+      diff('m-canopy-r', 548, 245, 34, 'PATTERN', 'MEDIUM', 'a striped canopy',
+        { op: 'flip', rx: 46, ry: 25 }),
+      diff('m-bunting', 296, 64, 22, 'COLOR', 'MEDIUM', 'a bunting flag',
+        { op: 'hue', deg: 125, rx: 17, ry: 21, sel: { sMin: 0.22, lMax: 0.82 } }),
+      diff('m-bottles', 43, 320, 30, 'COLOR', 'MEDIUM', 'the bottles',
+        { op: 'hue', deg: 95, rx: 36, ry: 25, sel: { h: [18, 65], sMin: 0.18 } }),
+      diff('m-flag', 400, 190, 18, 'COLOR', 'HARD', 'a small flag',
+        { op: 'hue', deg: 130, rx: 15, ry: 17, sel: { sMin: 0.22, lMax: 0.85 } }),
+      diff('m-canopy-c', 300, 245, 30, 'PATTERN', 'HARD', 'a market canopy',
+        { op: 'flip', rx: 42, ry: 19 }),
     ],
   },
   {
     id: 'observatory', chapter: 'CHAPTER 04', name: 'THE CELESTIAL ROOM',
     place: 'An astronomer’s quiet dome', seconds: 180, count: 9,
+    quota: { EASY: 2, MEDIUM: 4, HARD: 3 }, grainSeed: 62,
     story: 'The astronomer charted the sky by candlelight, one patient star at a time.',
     pool: [
-      diff('o-star', 380, 70, 28, 'MISSING', 'the brightest star',
-        { type: 'sparkle', s: 19, alt: null }),
-      diff('o-moon', 474, 95, 34, 'SHAPE', 'the moon',
-        { type: 'moonShadow', s: 27, x: 488, y: 87, orig: null, alt: {} },
-        { marker: { x: 474, y: 95, r: 24 } }),
-      diff('o-book', 96, 184, 28, 'COLOR', 'a book on the shelf',
-        { type: 'book', s: 24, color: '#b5452f', emblem: true, alt: { color: '#2e6f8e' } },
-        { zones: [{ x: 78, y: 156, w: 38, h: 58 }] }),
-      diff('o-candle', 250, 370, 30, 'SHAPE', 'the candle flame',
-        { type: 'candle', s: 24, lit: true, alt: { lit: false } },
-        { zones: [{ x: 232, y: 340, w: 36, h: 60 }] }),
-      diff('o-planet', 330, 392, 30, 'SHAPE', 'the little planet',
-        { type: 'planet', s: 23, color: '#6a5aa8', alt: { ring: true } }),
-      diff('o-scroll', 150, 428, 30, 'COLOR', 'the scroll’s ribbon',
-        { type: 'scroll', s: 26, ribbon: '#b5452f', alt: { ribbon: '#2e8b8b' } },
-        { zones: [{ x: 112, y: 400, w: 78, h: 52 }] }),
-      diff('o-cat', 452, 428, 30, 'EXTRA', 'the astronomer’s cat',
-        { type: 'cat', s: 24, color: '#3a3f4a', collar: '#e8bd6b', orig: null }),
-      diff('o-hourglass', 296, 292, 26, 'SHAPE', 'the hourglass sand',
-        { type: 'hourglass', s: 24, top: 0.82, alt: { top: 0.3 } }),
-      diff('o-key', 398, 344, 24, 'MISSING', 'the brass key',
-        { type: 'key', s: 22, alt: null }),
-      diff('o-constellation', 322, 152, 32, 'SHAPE', 'a stranger in the constellation',
-        { type: 'constellation', s: 34, alt: { extra: true } },
-        { zones: [{ x: 282, y: 118, w: 84, h: 72 }] }),
-      diff('o-book-top', 128, 92, 26, 'PATTERN', 'a book on the top shelf',
-        { type: 'book', s: 22, color: '#2e5a6e', bands: 3, alt: { bands: 5 } },
-        { zones: [{ x: 110, y: 66, w: 38, h: 54 }] }),
-      diff('o-ink', 358, 332, 24, 'MISSING', 'the ink bottle',
-        { type: 'bottle', s: 20, color: '#2c3e63', label: '#e8bd6b', alt: null },
-        { zones: [{ x: 342, y: 306, w: 34, h: 54 }] }),
-      diff('o-pin', 232, 442, 24, 'EXTRA', 'a pin in the star chart',
-        { type: 'sparkle', s: 17, color: '#ffe9b8', orig: null }),
-      diff('o-orrery', 522, 332, 26, 'COLOR', 'a planet by the telescope',
-        { type: 'planet', s: 20, color: '#8a6fc9', alt: { color: '#e8a13c' } }),
-      diff('o-chart', 200, 258, 26, 'PATTERN', 'the hanging star chart',
-        { type: 'tag', s: 22, pattern: 'leaf', tilt: 0.05, alt: { pattern: 'flower', color: '#7a6fc0' } }),
+      diff('o-globe', 140, 276, 40, 'COLOR', 'EASY', 'the celestial globe',
+        { op: 'light', factor: 0.6, rx: 44, ry: 44, sel: { h: [130, 230], sMin: 0.03, lMin: 0.18 } }),
+      diff('o-candle-l', 21, 309, 22, 'COLOR', 'EASY', 'a candle',
+        { op: 'light', factor: 0.32, rx: 17, ry: 32, sel: { lMin: 0.48 } }),
+      diff('o-moon', 474, 96, 26, 'SHAPE', 'MEDIUM', 'the crescent moon',
+        { op: 'scale', k: 0.7, rx: 25, ry: 25 }),
+      diff('o-telescope', 486, 235, 38, 'COLOR', 'MEDIUM', 'the brass telescope',
+        { op: 'sat', factor: 0.28, rx: 54, ry: 31, sel: { h: [25, 60], sMin: 0.2 } }),
+      diff('o-books', 90, 41, 34, 'COLOR', 'MEDIUM', 'the books',
+        { op: 'hue', deg: 145, rx: 48, ry: 31, sel: { sMin: 0.12, lMax: 0.8 } }),
+      diff('o-rug', 377, 431, 38, 'COLOR', 'MEDIUM', 'the patterned rug',
+        { op: 'hue', deg: 98, rx: 54, ry: 27, sel: { h: [150, 270], sMin: 0.12 } }),
+      diff('o-scroll', 296, 316, 24, 'POSITION', 'HARD', 'the rolled scroll',
+        { op: 'shift', dx: 20, dy: 0, rx: 27, ry: 17 }),
+      diff('o-chart', 207, 358, 30, 'PATTERN', 'HARD', 'the star chart',
+        { op: 'flip', rx: 36, ry: 23 }),
+      diff('o-star', 330, 190, 18, 'MISSING', 'HARD', 'a bright star',
+        { op: 'remove', dx: 34, dy: 0, rx: 17, ry: 17 }),
+      diff('o-book', 60, 240, 24, 'COLOR', 'EASY', 'a book',
+        { op: 'hue', deg: 105, rx: 19, ry: 30, sel: { sMin: 0.22, lMax: 0.75 } }),
+      diff('o-armillary', 224, 278, 34, 'COLOR', 'MEDIUM', 'the armillary sphere',
+        { op: 'light', factor: 0.52, rx: 36, ry: 38, sel: { h: [25, 62], sMin: 0.18, lMin: 0.3 } }),
+      diff('o-candle-c', 191, 316, 22, 'COLOR', 'MEDIUM', 'a candle',
+        { op: 'light', factor: 0.32, rx: 16, ry: 28, sel: { lMin: 0.48 } }),
+      diff('o-vase', 75, 301, 28, 'COLOR', 'MEDIUM', 'the vase of branches',
+        { op: 'hue', deg: 145, rx: 25, ry: 36, sel: { h: [50, 150], sMin: 0.04 } }),
+      diff('o-compass', 135, 351, 22, 'PATTERN', 'HARD', 'the compass',
+        { op: 'flip', rx: 21, ry: 19 }),
     ],
   },
   {
     id: 'festival', chapter: 'CHAPTER 05', name: 'THE LANTERN FESTIVAL',
     place: 'A river town in celebration', seconds: 210, count: 10,
+    quota: { EASY: 2, MEDIUM: 4, HARD: 4 }, grainSeed: 79,
     story: 'On festival night the river carried a second sky, trembling and gold.',
     pool: [
-      diff('f-moon', 66, 48, 32, 'SHAPE', 'the moon over the roofs',
-        { type: 'moonShadow', s: 31, x: 84, y: 41, orig: null, alt: {} },
-        { marker: { x: 66, y: 48, r: 24 } }),
-      diff('f-lantern-a', 512, 80, 32, 'COLOR', 'a lantern on the high string',
-        { type: 'lantern', s: 30, color: '#e8a13c', alt: { color: '#d95f76' } }),
-      diff('f-sail', 150, 404, 36, 'COLOR', 'the festival boat’s sail',
-        { type: 'boat', s: 34, emblem: '#c0392b', alt: { emblem: '#2e6f8e' } },
-        { zones: [{ x: 112, y: 364, w: 78, h: 82 }], marker: { x: 150, y: 400, r: 30 } }),
-      diff('f-banner', 54, 296, 28, 'PATTERN', 'a festival banner',
-        { type: 'banner', s: 26, color: '#2e8b8b', pattern: 'stripes', alt: { pattern: 'dots' } },
-        { zones: [{ x: 30, y: 264, w: 48, h: 70 }] }),
-      diff('f-sign', 520, 300, 30, 'SHAPE', 'the stall sign',
-        { type: 'sign', s: 26, symbol: 'star', alt: { symbol: 'moon' } }),
-      diff('f-drum', 438, 326, 30, 'PATTERN', 'the festival drum’s face',
-        { type: 'drum', s: 24, pattern: 'rings', alt: { pattern: 'dots' } }),
-      diff('f-cat', 322, 258, 30, 'MISSING', 'a cat on the bridge',
-        { type: 'cat', s: 21, color: '#2c3440', collar: '#c0392b', alt: null }),
-      diff('f-umbrella', 252, 318, 32, 'COLOR', 'a paper umbrella',
-        { type: 'umbrella', s: 30, color: '#c0392b', alt: { color: '#3d4a7a' } },
-        { zones: [{ x: 220, y: 286, w: 64, h: 70 }] }),
-      diff('f-koi', 336, 438, 28, 'EXTRA', 'a koi in the river',
-        { type: 'koi', s: 30, orig: null },
-        { zones: [{ x: 292, y: 418, w: 92, h: 44 }] }),
-      diff('f-float', 458, 432, 30, 'MISSING', 'a floating lantern',
-        { type: 'floatLantern', s: 24, alt: null }),
-      diff('f-star', 408, 54, 28, 'MISSING', 'the brightest star',
-        { type: 'sparkle', s: 19, alt: null }),
-      diff('f-tassel', 44, 138, 30, 'SHAPE', 'a lantern’s tassels',
-        { type: 'lantern', s: 24, color: '#d94f3d', tassels: 3, alt: { tassels: 1 } }),
-      diff('f-crate', 556, 392, 30, 'POSITION', 'the crate on the embankment',
-        { type: 'crate', s: 28, alt: { dx: -36 } },
-        { zones: [{ x: 482, y: 356, w: 110, h: 66 }] }),
-      diff('f-reflection', 248, 444, 30, 'COLOR', 'a reflection in the river',
-        { type: 'reflection', s: 34, alt: { colors: ['rgba(120,220,210,', 'rgba(90,180,200,'] } },
-        { zones: [{ x: 208, y: 416, w: 82, h: 54 }] }),
-      diff('f-pennant', 196, 96, 26, 'PATTERN', 'a flag on the lantern string',
-        { type: 'pennant', s: 22, color: '#2e8b8b', alt: { dot: true } },
-        { zones: [{ x: 172, y: 68, w: 50, h: 58 }] }),
-      diff('f-pot', 136, 326, 24, 'MISSING', 'a flower pot by the stalls',
-        { type: 'pot', s: 22, flower: '#e58bb1', blooms: 4, alt: null }),
-      diff('f-barrel', 68, 408, 28, 'COLOR', 'the barrel on the embankment',
-        { type: 'barrel', s: 24, band: '#4a4a52', alt: { band: '#2e8b8b' } }),
+      diff('f-lantern-ur', 519, 106, 26, 'COLOR', 'EASY', 'a lantern on the high string',
+        { op: 'hue', deg: 135, rx: 20, ry: 22, sel: WARM }),
+      diff('f-window-l', 36, 224, 24, 'COLOR', 'EASY', 'a lit window',
+        { op: 'light', factor: 0.36, rx: 17, ry: 27, sel: LIT }),
+      diff('f-moon', 63, 45, 26, 'COLOR', 'MEDIUM', 'the moon over the roofs',
+        { op: 'light', factor: 0.52, rx: 27, ry: 25, sel: { lMin: 0.52 } }),
+      diff('f-lantern-pink', 277, 149, 22, 'COLOR', 'MEDIUM', 'a pink lantern',
+        { op: 'hue', deg: 60, rx: 17, ry: 19, sel: PINK }),
+      diff('f-canopy-l', 112, 292, 30, 'COLOR', 'MEDIUM', 'a stall canopy',
+        { op: 'hue', deg: 40, rx: 35, ry: 19, sel: { h: [8, 55], sMin: 0.28 } }),
+      diff('f-float-l', 80, 411, 22, 'MISSING', 'MEDIUM', 'a floating lantern',
+        { op: 'remove', dx: 48, dy: 8, rx: 17, ry: 15 }),
+      diff('f-window-r', 516, 226, 21, 'COLOR', 'HARD', 'a lit window',
+        { op: 'light', factor: 0.38, rx: 16, ry: 23, sel: LIT }),
+      diff('f-float-r', 541, 389, 19, 'MISSING', 'HARD', 'a floating lantern',
+        { op: 'remove', dx: -46, dy: 6, rx: 15, ry: 13 }),
+      diff('f-reflection', 343, 394, 30, 'COLOR', 'HARD', 'the reflection on the river',
+        { op: 'light', factor: 0.5, rx: 42, ry: 32, sel: { h: [18, 62], sMin: 0.2, lMin: 0.32 } }),
+      diff('f-window-c', 315, 247, 19, 'COLOR', 'HARD', 'a lit window in the distance',
+        { op: 'light', factor: 0.38, rx: 15, ry: 18, sel: LIT }),
+      diff('f-lantern-far-r', 576, 107, 20, 'COLOR', 'EASY', 'a lantern on the far string',
+        { op: 'hue', deg: -130, rx: 17, ry: 20, sel: WARM },
+        { zones: [{ x: 554, y: 86, w: 36, h: 42 }] }),
+      diff('f-awning', 30, 266, 26, 'COLOR', 'MEDIUM', 'the striped awning',
+        { op: 'hue', deg: 95, rx: 33, ry: 15, sel: { h: [0, 30], sMin: 0.3 } }),
+      diff('f-canopy-cl', 181, 292, 28, 'COLOR', 'MEDIUM', 'a pink stall canopy',
+        { op: 'sat', factor: 0.22, rx: 31, ry: 17, sel: { h: [0, 45], sMin: 0.2 } }),
+      diff('f-lantern-red', 47, 113, 22, 'COLOR', 'MEDIUM', 'a red lantern',
+        { op: 'hue', deg: -135, rx: 18, ry: 20, sel: { h: [348, 28], sMin: 0.3 } }),
+      diff('f-lantern-c', 294, 149, 22, 'COLOR', 'MEDIUM', 'a lantern on the string',
+        { op: 'hue', deg: 125, rx: 18, ry: 20, sel: WARM }),
+      diff('f-canopy-r', 526, 288, 28, 'PATTERN', 'HARD', 'a stall canopy',
+        { op: 'flip', rx: 31, ry: 17 }),
+      diff('f-lantern-small', 66, 264, 18, 'COLOR', 'HARD', 'a small hanging lantern',
+        { op: 'light', factor: 0.34, rx: 13, ry: 15, sel: LIT }),
+      diff('f-door', 503, 270, 22, 'COLOR', 'HARD', 'a lit doorway',
+        { op: 'light', factor: 0.42, rx: 16, ry: 26, sel: LIT }),
+      diff('f-stars', 497, 49, 26, 'MISSING', 'HARD', 'a cluster of stars',
+        { op: 'remove', dx: 0, dy: 38, rx: 30, ry: 24 }),
     ],
   },
 ];
 
-for (const [i, scene] of SCENES.entries()) {
-  scene.draw = plate(scene.id, 11 + i * 17, scene.pool);
-}
+for (const scene of SCENES) scene.draw = plate(scene);
 
 export const TOTAL_DIFFS = SCENES.reduce((n, s) => n + s.count, 0);
 export const POOL_DIFFS = SCENES.reduce((n, s) => n + s.pool.length, 0);
