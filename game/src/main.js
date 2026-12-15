@@ -599,10 +599,11 @@ function drawCollection() {
   SCENES.forEach((sc, i) => {
     const col = i % 3;
     const row = Math.floor(i / 3);
-    const x = 92 + col * 392;
-    const y = 152 + row * 252;
-    drawPlate(x, y, sc.draw, new Set(), 0.56);
-    text(ctx, `${sc.chapter} · ${sc.name}`, x + PLATE_W * 0.28, y + PLATE_H * 0.56 + 26, 16, GOLD, 'center', 700, SANS);
+    const scale = 0.44;
+    const x = (W - 3 * PLATE_W * scale - 2 * 64) / 2 + col * (PLATE_W * scale + 64) + (row === 1 ? (PLATE_W * scale + 64) / 2 : 0);
+    const y = 140 + row * (PLATE_H * scale + 42);
+    drawPlate(x, y, sc.draw, new Set(), scale);
+    text(ctx, `${sc.chapter} · ${sc.name}`, x + PLATE_W * scale / 2, y + PLATE_H * scale + 24, 15, GOLD, 'center', 700, SANS);
   });
   button('back', W / 2 - 120, 648, 240, 50, 'BACK', { primary: true });
 }
