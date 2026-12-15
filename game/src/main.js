@@ -25,8 +25,6 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 const audio = new AtlasAudio();
-const params = new URLSearchParams(location.search);
-const shotMode = params.get('shot');
 
 const game = {
   screen: 'title',
@@ -239,7 +237,9 @@ function nextStage() {
     startStage(game.stageIndex + 1, true, game.runSeed + (game.stageIndex + 1) * 131);
   } else {
     game.screen = 'final';
-    if (game.score > game.best) {
+    // The best restoration is a timed-mode record; a relaxed run has
+    // no clock to beat, so it never overwrites it.
+    if (!game.relaxed && game.score > game.best) {
       game.best = game.score;
       localStorage.setItem('memory-atlas-best', String(game.best));
     }
@@ -302,7 +302,7 @@ function drawPlate(x, y, drawFn, alt, scale = 1) {
 }
 
 function drawMarker(x, y, r, born, now) {
-  const ageMs = now - born;
+  const ageMs = Math.max(0, now - born);
   const age = Math.min(1, ageMs / 420);
   const ease = 1 - Math.pow(1 - age, 3);
   const rad = r * (1.55 - 0.55 * ease);
@@ -414,7 +414,7 @@ function drawPlay(now) {
       drawMarker(ox + m.x, PLATE_Y + m.y, m.r, game.foundAt.get(d.id) || 0, now);
     }
     for (const r of game.ripples) {
-      const age = (now - r.born) / 550;
+      const age = Math.min(1, Math.max(0, (now - r.born) / 550));
       ctx.save();
       ctx.globalAlpha = 1 - age;
       ctx.strokeStyle = WARN;
@@ -692,70 +692,24 @@ window.addEventListener('keydown', (ev) => {
 
 function resize() {
   const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-  canvas.width = Math.round(W * scale * (window.devicePixelRatio || 1));
-  canvas.height = Math.round(H * scale * (window.devicePixelRatio || 1));
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(W * scale * dpr);
+  canvas.height = Math.round(H * scale * dpr);
   canvas.style.width = `${Math.round(W * scale)}px`;
   canvas.style.height = `${Math.round(H * scale)}px`;
+  // All drawing uses logical 1280x720 coordinates; map them onto the
+  // actual canvas so the whole atlas fits any window, phones included.
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
 }
 window.addEventListener('resize', resize);
 resize();
-
-// ------------------------------------------------------- screenshot poses
-// Real game states, posed through the same rules a player uses, so the
-// entry screenshots show genuine play: markers, counter, timer, hints.
-function pose(stageIndex, foundIds, opts = {}) {
-  startStage(stageIndex, false, 1);
-  game.diffs = scene().pool.slice(0, scene().count);
-  const now = performance.now();
-  for (const id of foundIds) {
-    game.found.add(id);
-    game.foundAt.set(id, now - 900);
-  }
-  game.score = opts.score ?? 0;
-  game.timeLeft = opts.timeLeft ?? scene().seconds - 37;
-  game.hints = opts.hints ?? 2;
-  game.chain = opts.chain ?? 0;
-  game.chainUntil = now + 7000;
-  if (opts.hintId) {
-    game.hintDiff = game.diffs.find((d) => d.id === opts.hintId);
-    game.hintUntil = now + 60000;
-  }
-  if (opts.message) say(opts.message, 600);
-}
-
-if (shotMode === 'cover') {
-  pose(4, ['f-lantern-ur', 'f-window-l', 'f-moon'], { score: 2450, timeLeft: 161, hints: 2, chain: 3, message: 'Restored: the moon over the roofs.  +175' });
-} else if (shotMode === 'market') {
-  pose(2, ['m-oranges', 'm-clock'], { score: 1180, timeLeft: 128, hints: 1, chain: 2, message: 'Restored: the clock face.  +150' });
-} else if (shotMode === 'hint') {
-  pose(1, ['g-can', 'g-pot-r'], { score: 960, timeLeft: 104, hints: 1, chain: 2, hintId: 'g-basket-l', message: 'The atlas glows near a changed detail…  −10 seconds' });
-} else if (shotMode === 'final') {
-  game.screen = 'final';
-  game.score = 8240;
-  game.best = Math.max(game.best, 8240);
-  game.totalClicks = 44;
-  game.totalHints = 3;
-  game.maxChain = 5;
-} else if (shotMode === 'how') {
-  game.screen = 'how';
-} else if (shotMode === 'collection') {
-  game.screen = 'collection';
-} else if (shotMode === 'clear') {
-  pose(0, SCENES[0].pool.slice(0, SCENES[0].count).map((d) => d.id), { score: 1320, timeLeft: 64 });
-  game.stageScore = 1320;
-  game.screen = 'clear';
-} else if (params.has('stage')) {
-  const idx = Math.min(SCENES.length - 1, Math.max(0, Number(params.get('stage')) || 0));
-  const n = Math.min(SCENES[idx].count - 1, Math.max(0, Number(params.get('found')) || 0));
-  pose(idx, SCENES[idx].pool.slice(0, n).map((d) => d.id), { score: 900, chain: n > 1 ? 2 : 0 });
-}
 
 // ----------------------------------------------------------------- loop
 let last = performance.now();
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (game.screen === 'play' && !game.paused && !shotMode && !params.has('stage')) {
+  if (game.screen === 'play' && !game.paused) {
     if (!game.relaxed) game.timeLeft -= dt;
     game.elapsed += dt;
     const whole = Math.ceil(game.timeLeft);
@@ -780,6 +734,3 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
-
-// Exposed for the maker's own verification (not used by the game itself).
-window.__atlas = { game, SCENES, startStage, onPlateClick, useHint, TOTAL_DIFFS, selectDiffs };
