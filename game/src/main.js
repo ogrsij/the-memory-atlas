@@ -56,6 +56,7 @@ const game = {
   message: '',
   messageUntil: 0,
   paused: false,
+  relaxed: false,
   endless: false,
   endlessCount: 0,
   lastTickSecond: -1,
@@ -85,7 +86,7 @@ function startStage(index, keepScore = true, seed = null) {
   game.diffs = selectDiffs(scene(), dealSeed);
   game.found = new Set();
   game.foundAt = new Map();
-  game.timeLeft = scene().seconds;
+  game.timeLeft = game.relaxed ? Infinity : scene().seconds;
   game.stageTime = scene().seconds;
   game.hints = 2;
   game.hintDiff = null;
@@ -139,11 +140,11 @@ function activeAlt() {
   return alt;
 }
 
-function burst(x, y) {
+function burst(x, y, plateX) {
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2 + Math.random() * 0.3;
     const sp = 40 + Math.random() * 90;
-    game.sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, born: performance.now(), life: 650 + Math.random() * 350 });
+    game.sparks.push({ x, y, plateX, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 24, born: performance.now(), life: 650 + Math.random() * 350 });
   }
 }
 
@@ -166,8 +167,8 @@ function onPlateClick(px, py) {
     const gained = findScore(game.chain, game.timeLeft);
     game.score += gained;
     game.stageScore += gained;
-    burst(PLATE_L + diff.x, PLATE_Y + diff.y);
-    burst(PLATE_R + diff.x, PLATE_Y + diff.y);
+    burst(PLATE_L + diff.x, PLATE_Y + diff.y, PLATE_L);
+    burst(PLATE_R + diff.x, PLATE_Y + diff.y, PLATE_R);
     audio.found(game.chain);
     const left = remainingCount(game.diffs, game.found);
     say(left > 0 ? `Restored: ${diff.label}.  +${gained}` : `Restored: ${diff.label}!`);
@@ -178,10 +179,10 @@ function onPlateClick(px, py) {
     game.misses++;
     game.totalMisses++;
     game.chain = 0;
-    game.timeLeft = Math.max(0, game.timeLeft - 5);
+    if (!game.relaxed) game.timeLeft = Math.max(0, game.timeLeft - 5);
     game.ripples.push({ x: px, y: py, born: now });
     audio.miss();
-    say('Nothing changed there.  −5 seconds');
+    say(game.relaxed ? 'Nothing changed there.' : 'Nothing changed there.  −5 seconds');
     if (game.timeLeft <= 0) stageTimedOut();
   }
 }
@@ -192,7 +193,7 @@ function useHint() {
     say('No hints left on this plate.');
     return;
   }
-  if (game.timeLeft <= 10) {
+  if (!game.relaxed && game.timeLeft <= 10) {
     say('Too late for a hint — trust your eyes!');
     return;
   }
@@ -201,15 +202,15 @@ function useHint() {
   game.hints--;
   game.totalHints++;
   game.chain = 0;
-  game.timeLeft -= 10;
+  if (!game.relaxed) game.timeLeft -= 10;
   game.hintDiff = unfound[Math.floor(Math.random() * unfound.length)];
   game.hintUntil = performance.now() + 2400;
   audio.hint();
-  say('The atlas glows near a changed detail…  −10 seconds');
+  say(game.relaxed ? 'The atlas glows near a changed detail…' : 'The atlas glows near a changed detail…  −10 seconds');
 }
 
 function stageCleared() {
-  const bonus = stageBonus(game.timeLeft, game.misses, 2 - game.hints);
+  const bonus = stageBonus(game.relaxed ? 0 : game.timeLeft, game.misses, 2 - game.hints);
   game.score += bonus;
   game.stageScore += bonus;
   game.screen = 'clear';
@@ -361,9 +362,9 @@ function drawPlay(now) {
   text(ctx, sc.chapter, W / 2, 42, 17, GOLD, 'center', 700, SANS);
   text(ctx, sc.name, W / 2, 72, 31, PAPER, 'center', 700, SERIF);
   // time + remaining, big enough to read at thumbnail size
-  const danger = game.timeLeft <= 30;
-  text(ctx, 'TIME LEFT', 1006, 30, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
-  text(ctx, formatTime(game.timeLeft), 1006, 60, 38, danger ? '#e88a72' : PAPER, 'center', 800, SANS);
+  const danger = !game.relaxed && game.timeLeft <= 30;
+  text(ctx, game.relaxed ? 'RELAXED' : 'TIME LEFT', 1006, 30, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
+  text(ctx, game.relaxed ? '∞' : formatTime(game.timeLeft), 1006, 60, 38, danger ? '#e88a72' : PAPER, 'center', 800, SANS);
   text(ctx, 'REMAINING', 1162, 30, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
   circ(ctx, 1162, 60, 23, left === 0 ? TEAL : WARN);
   ctx.strokeStyle = GOLD;
@@ -371,7 +372,7 @@ function drawPlay(now) {
   ctx.beginPath(); ctx.arc(1162, 60, 23, 0, Math.PI * 2); ctx.stroke();
   text(ctx, String(left), 1162, 62, 30, '#fff8e6', 'center', 800, SANS);
   // timer bar
-  const frac = Math.max(0, game.timeLeft / game.stageTime);
+  const frac = game.relaxed ? 1 : Math.max(0, game.timeLeft / game.stageTime);
   fillRR(ctx, 32, 90, W - 64, 9, 5, 'rgba(243,232,210,0.16)');
   fillRR(ctx, 32, 90, (W - 64) * frac, 9, 5, danger ? WARN : TEAL);
   // plate labels
@@ -380,10 +381,17 @@ function drawPlay(now) {
   // plates
   drawPlate(PLATE_L, PLATE_Y, sc.draw, new Set());
   drawPlate(PLATE_R, PLATE_Y, sc.draw, activeAlt());
-  // hint glow on both plates
-  if (game.hintDiff && now < game.hintUntil) {
-    const pulse = 0.55 + 0.45 * Math.sin(now / 160);
-    for (const ox of [PLATE_L, PLATE_R]) {
+  // Every effect that lives on a painting — hint glow, found markers,
+  // miss ripples, golden sparks — is clipped to that plate's picture
+  // area, so nothing ever spills onto the frame or the UI.
+  game.ripples = game.ripples.filter((r) => now - r.born < 550);
+  game.sparks = game.sparks.filter((s) => now - s.born < s.life);
+  for (const ox of [PLATE_L, PLATE_R]) {
+    ctx.save();
+    rr(ctx, ox, PLATE_Y, PLATE_W, PLATE_H, 4);
+    ctx.clip();
+    if (game.hintDiff && now < game.hintUntil) {
+      const pulse = 0.55 + 0.45 * Math.sin(now / 160);
       // A dark under-stroke keeps the gold dashes readable on the
       // bright garden and market plates, not only on night scenes.
       for (const [style, width, offset] of [['rgba(43,32,20,0.6)', 7.5, 9], ['#ffd873', 4, 0]]) {
@@ -400,20 +408,13 @@ function drawPlay(now) {
       }
       circ(ctx, ox + game.hintDiff.x, PLATE_Y + game.hintDiff.y, game.hintDiff.r + 30, 'rgba(255,216,115,0.10)');
     }
-  }
-  // found markers on both plates
-  for (const d of game.diffs) {
-    if (!game.found.has(d.id)) continue;
-    const born = game.foundAt.get(d.id) || 0;
-    const m = markerOf(d);
-    drawMarker(PLATE_L + m.x, PLATE_Y + m.y, m.r, born, now);
-    drawMarker(PLATE_R + m.x, PLATE_Y + m.y, m.r, born, now);
-  }
-  // miss ripples (both plates, so the eye compares the same spot)
-  game.ripples = game.ripples.filter((r) => now - r.born < 550);
-  for (const r of game.ripples) {
-    const age = (now - r.born) / 550;
-    for (const ox of [PLATE_L, PLATE_R]) {
+    for (const d of game.diffs) {
+      if (!game.found.has(d.id)) continue;
+      const m = markerOf(d);
+      drawMarker(ox + m.x, PLATE_Y + m.y, m.r, game.foundAt.get(d.id) || 0, now);
+    }
+    for (const r of game.ripples) {
+      const age = (now - r.born) / 550;
       ctx.save();
       ctx.globalAlpha = 1 - age;
       ctx.strokeStyle = WARN;
@@ -425,13 +426,13 @@ function drawPlay(now) {
       line(ctx, ox + r.x + 7, PLATE_Y + r.y - 7, ox + r.x - 7, PLATE_Y + r.y + 7, WARN, 3);
       ctx.restore();
     }
-  }
-  // sparks
-  game.sparks = game.sparks.filter((s) => now - s.born < s.life);
-  for (const s of game.sparks) {
-    const t = (now - s.born) / 1000;
-    const age = (now - s.born) / s.life;
-    star(ctx, s.x + s.vx * t, s.y + s.vy * t + 60 * t * t, 5 * (1 - age) + 1.5, '#ffd873', 1 - age);
+    for (const s of game.sparks) {
+      if (s.plateX !== ox) continue;
+      const t = (now - s.born) / 1000;
+      const age = (now - s.born) / s.life;
+      star(ctx, s.x + s.vx * t, s.y + s.vy * t + 60 * t * t, 5 * (1 - age) + 1.5, '#ffd873', 1 - age);
+    }
+    ctx.restore();
   }
   // message ribbon OUTSIDE the plates, so feedback never hides a detail;
   // when quiet it carries the controls reminder instead
@@ -503,6 +504,7 @@ function drawTitle(now) {
   button('play', W / 2 - 150, 336, 300, 64, '▶  OPEN THE ATLAS', { primary: true, size: 24 });
   button('how', W / 2 - 150, 418, 300, 54, 'HOW TO PLAY', { size: 21 });
   button('collection', W / 2 - 150, 486, 300, 54, 'MEMORY COLLECTION', { size: 20 });
+  button('relax', W / 2 - 150, 552, 300, 46, game.relaxed ? 'RELAXED MODE: ON ∞' : 'RELAXED MODE: OFF', { size: 17 });
   if (game.best > 0) text(ctx, `Best restoration: ${game.best} points`, W / 2, 578, 19, GOLD, 'center', 600, SANS);
   text(ctx, 'Mouse + keyboard · H hint · Esc pause · M mute · Enter confirm', W / 2, 664, 16, 'rgba(243,232,210,0.65)', 'center', 400, SANS);
   void now;
@@ -558,7 +560,7 @@ function drawClear() {
     drawMarker(W / 2 - PLATE_W * scale / 2 + m.x * scale, 150 + m.y * scale, m.r * scale, performance.now() - 1000, performance.now());
   }
   const y = 150 + PLATE_H * scale + 42;
-  statBlock(300, y, 'TIME LEFT', formatTime(game.timeLeft));
+  statBlock(300, y, 'TIME LEFT', game.relaxed ? '∞' : formatTime(game.timeLeft));
   statBlock(520, y, 'WRONG CLICKS', String(game.misses));
   statBlock(740, y, 'HINTS USED', String(2 - game.hints));
   statBlock(960, y, 'PLATE SCORE', String(game.stageScore));
@@ -641,6 +643,7 @@ function pressButton(id) {
   else if (id === 'pause' || id === 'resume') { game.paused = !game.paused; audio.page(); }
   else if (id === 'mute') { audio.muted = !audio.muted; say(audio.muted ? 'Sound off.' : 'Sound on.'); }
   else if (id === 'next') nextStage();
+  else if (id === 'relax') { game.relaxed = !game.relaxed; audio.page(); }
   else if (id === 'retry') startStage(game.stageIndex, true);
   else if (id === 'endless') startEndless();
 }
@@ -753,7 +756,7 @@ function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   if (game.screen === 'play' && !game.paused && !shotMode && !params.has('stage')) {
-    game.timeLeft -= dt;
+    if (!game.relaxed) game.timeLeft -= dt;
     game.elapsed += dt;
     const whole = Math.ceil(game.timeLeft);
     if (whole <= 10 && whole > 0 && whole !== game.lastTickSecond) {
