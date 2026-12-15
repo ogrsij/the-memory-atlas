@@ -534,14 +534,16 @@ function statBlock(x, y, label, value) {
 
 function drawClear() {
   const sc = scene();
-  text(ctx, 'MEMORY RESTORED', W / 2, 74, 48, PAPER, 'center', 700, SERIF);
-  text(ctx, `${sc.chapter} · ${sc.name} — every detail is home again.`, W / 2, 118, 20, '#e8c98f', 'center', 400, SERIF);
-  drawPlate(W / 2 - PLATE_W * 0.42, 148, sc.draw, new Set(), 0.84);
+  text(ctx, 'MEMORY RESTORED', W / 2, 64, 46, PAPER, 'center', 700, SERIF);
+  text(ctx, `${sc.chapter} · ${sc.name} — every detail is home again.`, W / 2, 104, 20, '#e8c98f', 'center', 400, SERIF);
+  if (sc.story) text(ctx, `“${sc.story}”`, W / 2, 132, 17, 'rgba(243,232,210,0.85)', 'center', 400, SERIF);
+  const scale = 0.8;
+  drawPlate(W / 2 - PLATE_W * scale / 2, 150, sc.draw, new Set(), scale);
   for (const d of game.diffs) {
     const m = markerOf(d);
-    drawMarker(W / 2 - PLATE_W * 0.42 + m.x * 0.84, 148 + m.y * 0.84, m.r * 0.84, performance.now() - 1000, performance.now());
+    drawMarker(W / 2 - PLATE_W * scale / 2 + m.x * scale, 150 + m.y * scale, m.r * scale, performance.now() - 1000, performance.now());
   }
-  const y = 148 + PLATE_H * 0.84 + 44;
+  const y = 150 + PLATE_H * scale + 42;
   statBlock(300, y, 'TIME LEFT', formatTime(game.timeLeft));
   statBlock(520, y, 'WRONG CLICKS', String(game.misses));
   statBlock(740, y, 'HINTS USED', String(2 - game.hints));

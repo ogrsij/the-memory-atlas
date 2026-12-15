@@ -21,25 +21,68 @@ export function diffZones(diff) {
   return diff.zones && diff.zones.length ? diff.zones : [{ x: diff.x, y: diff.y, r: diff.r }];
 }
 
+// Clicks are accepted up to this many pixels outside a zone's edge.
+export const CLICK_GRACE = 6;
+
+// Gap between two hit zones: 0 when they overlap, else the shortest
+// distance between their edges (circle/rectangle aware).
+export function zoneGap(a, b) {
+  const rectA = a.w !== undefined ? { x0: a.x, y0: a.y, x1: a.x + a.w, y1: a.y + a.h } : null;
+  const rectB = b.w !== undefined ? { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h } : null;
+  if (rectA && rectB) {
+    const dx = Math.max(rectB.x0 - rectA.x1, rectA.x0 - rectB.x1, 0);
+    const dy = Math.max(rectB.y0 - rectA.y1, rectA.y0 - rectB.y1, 0);
+    return Math.hypot(dx, dy);
+  }
+  if (!rectA && !rectB) {
+    return Math.max(0, Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r);
+  }
+  const rect = rectA || rectB;
+  const circ = rectA ? b : a;
+  const nx = Math.max(rect.x0, Math.min(circ.x, rect.x1));
+  const ny = Math.max(rect.y0, Math.min(circ.y, rect.y1));
+  return Math.max(0, Math.hypot(circ.x - nx, circ.y - ny) - circ.r);
+}
+
+// Smallest gap between any zone of one difference and any zone of another.
+export function diffGap(a, b) {
+  let min = Infinity;
+  for (const za of diffZones(a)) {
+    for (const zb of diffZones(b)) min = Math.min(min, zoneGap(za, zb));
+  }
+  return min;
+}
+
+// Two differences may be dealt together only when their centres are well
+// apart AND their actual hit zones — each widened by the click grace —
+// never overlap, so no single click can match both.
+export function diffsCompatible(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y) >= 78 && diffGap(a, b) > CLICK_GRACE * 2;
+}
+
 export function judgeClick(diffs, found, x, y) {
-  let best = null;
-  let bestScore = Infinity;
-  for (const d of diffs) {
-    for (const z of diffZones(d)) {
-      const dist = zoneDistance(z, x, y);
-      // A small grace margin beyond the drawn detail keeps clicks forgiving.
-      // When zones overlap, the difference whose centre is nearest wins,
-      // so a wide zone never steals a click aimed at a small neighbour.
-      const score = dist * 4 + Math.hypot(x - d.x, y - d.y);
-      if (dist <= 6 && score < bestScore) {
-        best = d;
-        bestScore = score;
+  // Unfound differences judge first: a restored detail must never steal
+  // a click aimed at a neighbour that is still hidden. Only when no
+  // unfound difference matches does a found one answer 'already'.
+  for (const wantFound of [false, true]) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const d of diffs) {
+      if (found.has(d.id) !== wantFound) continue;
+      for (const z of diffZones(d)) {
+        const dist = zoneDistance(z, x, y);
+        // When zones overlap, the difference whose centre is nearest
+        // wins, so a wide zone never steals a small neighbour's click.
+        const score = dist * 4 + Math.hypot(x - d.x, y - d.y);
+        if (dist <= CLICK_GRACE && score < bestScore) {
+          best = d;
+          bestScore = score;
+        }
       }
     }
+    if (best) return { result: wantFound ? 'already' : 'found', diff: best };
   }
-  if (!best) return { result: 'miss', diff: null };
-  if (found.has(best.id)) return { result: 'already', diff: best };
-  return { result: 'found', diff: best };
+  return { result: 'miss', diff: null };
 }
 
 export function remainingCount(diffs, found) {
@@ -49,25 +92,46 @@ export function remainingCount(diffs, found) {
 // Pick `count` differences from a scene's candidate pool for one run.
 // Deterministic for a seed: the same seed always deals the same plate,
 // while a new expedition (or an Endless plate) reshuffles the hunt.
-// Picks keep their centres apart so hit zones never crowd each other.
-export function selectDiffs(scene, seed) {
+// The pool is shuffled by the seed, then an exact backtracking search
+// deals the first combination that satisfies every spacing constraint
+// (centre distance and real hit-zone separation, grace included) —
+// there is no retry loop and no constraint-ignoring fallback. If a
+// pool could not satisfy the constraints at all, the search reports
+// it through `stats.fallbacks` and only then relaxes, widest first.
+export function selectDiffs(scene, seed, stats = null) {
   const pool = scene.pool;
   const count = scene.count;
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const rnd = mulberry((seed * 2654435761 + attempt * 40503) >>> 0);
-    const order = pool.map((d, i) => [rnd(), i, d]).sort((a, b) => a[0] - b[0]).map((e) => e[2]);
+  const rnd = mulberry((seed * 2654435761) >>> 0);
+  const order = pool.map((d, i) => [rnd(), i, d]).sort((a, b) => a[0] - b[0]).map((e) => e[2]);
+
+  const deal = (compatible) => {
     const picked = [];
-    for (const d of order) {
-      if (picked.length >= count) break;
-      const clear = picked.every((p) => Math.hypot(p.x - d.x, p.y - d.y) >= 78);
-      if (clear) picked.push(d);
-    }
-    if (picked.length === count) {
-      // Stable plate order (top-left to bottom-right) for the FOUND dots.
-      return picked.sort((a, b) => (a.y - b.y) || (a.x - b.x));
-    }
+    const search = (idx) => {
+      if (picked.length === count) return true;
+      if (idx >= order.length) return false;
+      // Prune: not enough candidates left to fill the plate.
+      if (picked.length + (order.length - idx) < count) return false;
+      const d = order[idx];
+      if (picked.every((p) => compatible(p, d))) {
+        picked.push(d);
+        if (search(idx + 1)) return true;
+        picked.pop();
+      }
+      return search(idx + 1);
+    };
+    return search(0) ? picked : null;
+  };
+
+  let picked = deal(diffsCompatible);
+  if (!picked) {
+    if (stats) stats.fallbacks = (stats.fallbacks || 0) + 1;
+    // Relax only the zone gap (keep centre spacing), then everything.
+    picked = deal((a, b) => Math.hypot(a.x - b.x, a.y - b.y) >= 78)
+      || deal(() => true)
+      || order.slice(0, count);
   }
-  return pool.slice(0, count);
+  // Stable plate order (top-left to bottom-right) for the FOUND dots.
+  return picked.sort((a, b) => (a.y - b.y) || (a.x - b.x));
 }
 
 // Combo: finds within eight seconds chain; the multiplier caps at x3.
@@ -118,18 +182,22 @@ export function auditScenes(scenes, plateW, plateH) {
         }
       }
     }
-    // Any pair close enough to crowd must never be dealt together:
-    // selectDiffs enforces 78px centre spacing; verify it can always deal.
-    for (let seed = 1; seed <= 60; seed++) {
-      const picked = selectDiffs(scene, seed * 7919);
+    // Dealt plates must satisfy the full spacing contract: centre
+    // distance and real hit-zone separation including the click grace,
+    // with the exact search never falling back.
+    const stats = { fallbacks: 0 };
+    for (let seed = 1; seed <= 120; seed++) {
+      const picked = selectDiffs(scene, seed * 7919, stats);
       if (picked.length !== scene.count) problems.push(`${scene.id}: seed ${seed} dealt ${picked.length}`);
       for (let i = 0; i < picked.length; i++) {
         for (let j = i + 1; j < picked.length; j++) {
-          const dist = Math.hypot(picked[i].x - picked[j].x, picked[i].y - picked[j].y);
-          if (dist < 70) problems.push(`${scene.id}: ${picked[i].id}/${picked[j].id} crowd (${Math.round(dist)}px)`);
+          if (!diffsCompatible(picked[i], picked[j])) {
+            problems.push(`${scene.id}: ${picked[i].id}/${picked[j].id} incompatible (gap ${Math.round(diffGap(picked[i], picked[j]))}px)`);
+          }
         }
       }
     }
+    if (stats.fallbacks > 0) problems.push(`${scene.id}: selection fell back ${stats.fallbacks} times`);
   }
   return problems;
 }

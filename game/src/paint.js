@@ -459,13 +459,144 @@ export function waterLight(ctx, x, y, w, h, seed, tint = 'rgba(255,255,255,') {
   ctx.restore();
 }
 
-// Soft radial glow (lamps, moon, lantern light pools).
+// Soft radial glow (lamps, moon, lantern light pools). The gradient
+// fades to the SAME hue at zero alpha — fading to transparent black
+// would darken a halo around the light (the v2 market sun).
 export function glow(ctx, x, y, r, rgba) {
+  const clear = rgba.replace(/[\d.]+\)$/, '0)');
   const g = ctx.createRadialGradient(x, y, 1, x, y, r);
   g.addColorStop(0, rgba);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(1, clear);
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+}
+
+// ------------------------------------------------- v3 art direction
+// Perspective, light and atmosphere helpers. The v3 plates are built
+// around a light source and a vanishing point per scene, so forms
+// shade consistently and space recedes instead of stacking flat.
+
+// Elliptical pool of warm light cast on a surface.
+export function lightPool(ctx, x, y, rx, ry, rgba) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1, ry / rx);
+  glow(ctx, 0, 0, rx, rgba);
+  ctx.restore();
+}
+
+// Directional cast shadow: a soft elongated shape leaning away from
+// the light (dx, dy give the lean; length scales with height h).
+export function castShadow(ctx, x, y, w, h, dx = 0.45, alpha = 0.20) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#14202a';
+  ctx.beginPath();
+  ctx.ellipse(x + h * dx * 0.5, y + h * 0.16, w / 2 + h * 0.34, Math.max(4, w * 0.13), Math.atan2(h * 0.16, h * dx + 1) * 0.4, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Atmospheric haze band: distant forms dissolve into the air.
+export function haze(ctx, y, h, rgba) {
+  const clear = rgba.replace(/[\d.]+\)$/, '0)');
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, clear);
+  g.addColorStop(0.5, rgba);
+  g.addColorStop(1, clear);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, y, 592, h);
+}
+
+// A building front with a receding side face and roof planes, so the
+// town has volume. (x, y) is the front's top-left; depth leans right
+// and up toward the vanishing point by (dx, dy).
+export function house3d(ctx, x, y, w, h, wall, roof, dx = 26, dy = -16) {
+  // side face (shaded)
+  poly(ctx, [[x + w, y], [x + w + dx, y + dy], [x + w + dx, y + dy + h], [x + w, y + h]], shade(wall, 0.72));
+  // front face with a gentle vertical gradient
+  gradRect(ctx, x, y, w, h, shade(wall, 1.05), shade(wall, 0.92));
+  // roof: front slope + side slope meeting at the ridge
+  const peakY = y - h * 0.30;
+  poly(ctx, [[x - 6, y + 2], [x + w / 2, peakY], [x + w + 6, y + 2]], roof);
+  poly(ctx, [[x + w / 2, peakY], [x + w / 2 + dx, peakY + dy], [x + w + dx + 6, y + dy + 2], [x + w + 6, y + 2]], shade(roof, 0.78));
+  poly(ctx, [[x + w / 2, peakY], [x + w + 6, y + 2], [x + w / 2, y + 2]], shade(roof, 0.88));
+  // tile rows clipped to the front slope
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x - 6, y + 2); ctx.lineTo(x + w / 2, peakY); ctx.lineTo(x + w + 6, y + 2); ctx.closePath();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(70,32,18,0.38)';
+  ctx.lineWidth = 1.4;
+  for (let row = 0; row < 4; row++) {
+    const ry = y - row * (h * 0.085);
+    for (let tx = x + 4 + (row % 2) * 7; tx < x + w + 4; tx += 15) {
+      ctx.beginPath();
+      ctx.arc(tx, ry, 7.5, 0.15, Math.PI - 0.15);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+  line(ctx, x - 8, y + 3, x + w + 8, y + 3, shade(roof, 0.6), 4);
+  line(ctx, x + w + 6, y + 2, x + w + dx + 6, y + dy + 2, shade(roof, 0.55), 3.4);
+  // corner edge light
+  line(ctx, x + w, y, x + w, y + h, 'rgba(255,248,230,0.35)', 2);
+}
+
+// Seeded speckle texture over a rectangle (stone, soil, plaster).
+export function speckle(ctx, x, y, w, h, seed, n, color, alpha = 0.16, size = 2.2) {
+  const rnd = mulberry(seed);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  for (let i = 0; i < n; i++) {
+    ctx.beginPath();
+    ctx.ellipse(x + rnd() * w, y + rnd() * h, size * (0.5 + rnd()), size * 0.55, rnd() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// Wavy horizontal water line (reflection ripple).
+export function ripple(ctx, x, y, w, color, width = 2.6, amp = 2.2) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x - w / 2, y);
+  ctx.quadraticCurveTo(x - w / 6, y - amp, x, y);
+  ctx.quadraticCurveTo(x + w / 6, y + amp, x + w / 2, y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// A billowing sail: curved leading edge, seams following the belly.
+export function sail(ctx, x, yTop, yBot, w, color, dir = 1) {
+  const g = ctx.createLinearGradient(x, 0, x + w * dir, 0);
+  g.addColorStop(0, shade(color, 0.9));
+  g.addColorStop(0.55, color);
+  g.addColorStop(1, shade(color, 0.82));
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x, yTop);
+  ctx.quadraticCurveTo(x + w * dir * 0.92, (yTop + yBot) / 2 - 6, x + w * dir, yBot);
+  ctx.lineTo(x, yBot);
+  ctx.closePath();
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(120,90,60,0.35)';
+  ctx.lineWidth = 1.4;
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    const yy = yTop + (yBot - yTop) * t;
+    ctx.beginPath();
+    ctx.moveTo(x, yy);
+    ctx.quadraticCurveTo(x + w * dir * 0.6, yy - 7, x + w * dir, yy + 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
