@@ -4,7 +4,7 @@
 // before its time runs out to complete the atlas.
 
 import { SCENES, PLATE_W, PLATE_H, TOTAL_DIFFS } from './scenes.js';
-import { judgeClick, remainingCount, comboMultiplier, findScore, stageBonus, rankFor, formatTime } from './differences.js';
+import { judgeClick, remainingCount, comboMultiplier, findScore, stageBonus, rankFor, formatTime, selectDiffs } from './differences.js';
 import { AtlasAudio } from './audio.js';
 import { rr, fillRR, circ, ell, poly, line, star, text, paperGrain } from './paint.js';
 
@@ -12,7 +12,7 @@ const W = 1280;
 const H = 720;
 const PLATE_L = 32;
 const PLATE_R = 656;
-const PLATE_Y = 128;
+const PLATE_Y = 124;
 const INK = '#182b35';
 const PAPER = '#f3e8d2';
 const GOLD = '#c5a36a';
@@ -31,6 +31,8 @@ const shotMode = params.get('shot');
 const game = {
   screen: 'title',
   stageIndex: 0,
+  diffs: [],
+  runSeed: 1,
   found: new Set(),
   foundAt: new Map(),
   timeLeft: 0,
@@ -75,8 +77,12 @@ function say(msg, seconds = 2.4) {
   game.messageUntil = performance.now() + seconds * 1000;
 }
 
-function startStage(index, keepScore = true) {
+function startStage(index, keepScore = true, seed = null) {
   game.stageIndex = index;
+  // Each expedition deals a fresh selection from the plate's candidate
+  // pool; the seed makes the deal reproducible for verification.
+  const dealSeed = seed ?? (game.runSeed * 131 + index * 17 + Math.floor(Math.random() * 100000));
+  game.diffs = selectDiffs(scene(), dealSeed);
   game.found = new Set();
   game.foundAt = new Map();
   game.timeLeft = scene().seconds;
@@ -101,24 +107,26 @@ function startStage(index, keepScore = true) {
   }
   game.screen = 'play';
   audio.page();
-  announce(`${scene().chapter}: ${scene().name}. ${scene().diffs.length} differences to find.`);
+  announce(`${scene().chapter}: ${scene().name}. ${game.diffs.length} differences to find.`);
 }
 
 function startCampaign() {
   game.endless = false;
-  startStage(0, false);
+  game.runSeed = 1 + Math.floor(Math.random() * 1000000);
+  startStage(0, false, game.runSeed);
 }
 
 function startEndless() {
   game.endless = true;
   game.endlessCount = 0;
-  startStage(Math.floor(Math.random() * SCENES.length), false);
+  game.runSeed = 1 + Math.floor(Math.random() * 1000000);
+  startStage(Math.floor(Math.random() * SCENES.length), false, game.runSeed);
   say('Endless Expedition — the atlas keeps changing…', 3);
 }
 
 function activeAlt() {
   const alt = new Set();
-  for (const d of scene().diffs) if (!game.found.has(d.id)) alt.add(d.id);
+  for (const d of game.diffs) if (!game.found.has(d.id)) alt.add(d.id);
   return alt;
 }
 
@@ -132,7 +140,7 @@ function burst(x, y) {
 
 function onPlateClick(px, py) {
   if (game.screen !== 'play' || game.paused) return;
-  const { result, diff } = judgeClick(scene().diffs, game.found, px, py);
+  const { result, diff } = judgeClick(game.diffs, game.found, px, py);
   const now = performance.now();
   if (result === 'already') {
     say('Already restored — that detail is safe.');
@@ -152,7 +160,7 @@ function onPlateClick(px, py) {
     burst(PLATE_L + diff.x, PLATE_Y + diff.y);
     burst(PLATE_R + diff.x, PLATE_Y + diff.y);
     audio.found(game.chain);
-    const left = remainingCount(scene().diffs, game.found);
+    const left = remainingCount(game.diffs, game.found);
     say(left > 0 ? `Restored: ${diff.label}.  +${gained}` : `Restored: ${diff.label}!`);
     announce(`Found ${diff.label}. ${left} remaining.`);
     if (game.hintDiff && game.hintDiff.id === diff.id) game.hintDiff = null;
@@ -175,12 +183,16 @@ function useHint() {
     say('No hints left on this plate.');
     return;
   }
-  const unfound = scene().diffs.filter((d) => !game.found.has(d.id));
+  if (game.timeLeft <= 10) {
+    say('Too late for a hint — trust your eyes!');
+    return;
+  }
+  const unfound = game.diffs.filter((d) => !game.found.has(d.id));
   if (!unfound.length) return;
   game.hints--;
   game.totalHints++;
   game.chain = 0;
-  game.timeLeft = Math.max(1, game.timeLeft - 10);
+  game.timeLeft -= 10;
   game.hintDiff = unfound[Math.floor(Math.random() * unfound.length)];
   game.hintUntil = performance.now() + 2400;
   audio.hint();
@@ -209,12 +221,12 @@ function nextStage() {
     let next = Math.floor(Math.random() * SCENES.length);
     if (next === game.stageIndex) next = (next + 1) % SCENES.length;
     const keep = game.score;
-    startStage(next, true);
+    startStage(next, true, game.runSeed + game.endlessCount * 977);
     game.score = keep;
     return;
   }
   if (game.stageIndex + 1 < SCENES.length) {
-    startStage(game.stageIndex + 1, true);
+    startStage(game.stageIndex + 1, true, game.runSeed + (game.stageIndex + 1) * 131);
   } else {
     game.screen = 'final';
     if (game.score > game.best) {
@@ -280,39 +292,60 @@ function drawPlate(x, y, drawFn, alt, scale = 1) {
 }
 
 function drawMarker(x, y, r, born, now) {
-  const age = Math.min(1, (now - born) / 420);
+  const ageMs = now - born;
+  const age = Math.min(1, ageMs / 420);
   const ease = 1 - Math.pow(1 - age, 3);
-  const rad = r * (1.7 - 0.7 * ease);
+  const rad = r * (1.55 - 0.55 * ease);
   ctx.save();
-  ctx.globalAlpha = 0.25 + 0.75 * ease;
+  // a brief golden bloom on the moment of finding, then it settles
+  if (ageMs < 900) {
+    const glowA = 0.5 * (1 - ageMs / 900);
+    const g = ctx.createRadialGradient(x, y, 2, x, y, rad * 1.9);
+    g.addColorStop(0, `rgba(255,216,115,${glowA})`);
+    g.addColorStop(1, 'rgba(255,216,115,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, rad * 1.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255,216,115,${glowA + 0.25})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, rad + 5 + (ageMs / 900) * 14, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.35 + 0.65 * ease;
   ctx.strokeStyle = '#ffd873';
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 4.6;
   ctx.beginPath();
-  ctx.arc(x, y, rad + 3, 0, Math.PI * 2);
+  ctx.arc(x, y, rad + 2.2, 0, Math.PI * 2);
   ctx.stroke();
   ctx.strokeStyle = TEAL;
-  ctx.lineWidth = 3.4;
+  ctx.lineWidth = 2.8;
   ctx.beginPath();
   ctx.arc(x, y, rad, 0, Math.PI * 2);
   ctx.stroke();
-  // check badge at the ring's shoulder
-  const bx = x + rad * 0.72;
-  const by = y - rad * 0.72;
-  circ(ctx, bx, by, 11, TEAL);
+  // small check badge at the ring's shoulder
+  const bx = x + rad * 0.74;
+  const by = y - rad * 0.74;
+  circ(ctx, bx, by, 9.5, TEAL);
   ctx.strokeStyle = '#fff8e6';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 2.8;
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(bx - 5, by);
-  ctx.lineTo(bx - 1.5, by + 4);
-  ctx.lineTo(bx + 5.5, by - 4.5);
+  ctx.moveTo(bx - 4.4, by);
+  ctx.lineTo(bx - 1.3, by + 3.6);
+  ctx.lineTo(bx + 4.8, by - 4);
   ctx.stroke();
   ctx.restore();
 }
 
+function markerOf(d) {
+  return d.marker || { x: d.x, y: d.y, r: Math.min(30, d.r) };
+}
+
 function drawPlay(now) {
   const sc = scene();
-  const left = remainingCount(sc.diffs, game.found);
+  const left = remainingCount(game.diffs, game.found);
   // header
   text(ctx, 'THE MEMORY ATLAS', 44, 46, 25, GOLD, 'left', 700, SERIF);
   text(ctx, 'Every detail holds a memory.', 44, 74, 16, 'rgba(243,232,210,0.75)', 'left', 400, SERIF);
@@ -320,21 +353,21 @@ function drawPlay(now) {
   text(ctx, sc.name, W / 2, 72, 31, PAPER, 'center', 700, SERIF);
   // time + remaining, big enough to read at thumbnail size
   const danger = game.timeLeft <= 30;
-  text(ctx, 'TIME LEFT', 1012, 36, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
-  text(ctx, formatTime(game.timeLeft), 1012, 70, 40, danger ? '#e88a72' : PAPER, 'center', 800, SANS);
-  text(ctx, 'REMAINING', 1168, 36, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
-  circ(ctx, 1168, 72, 27, left === 0 ? TEAL : WARN);
+  text(ctx, 'TIME LEFT', 1006, 30, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
+  text(ctx, formatTime(game.timeLeft), 1006, 60, 38, danger ? '#e88a72' : PAPER, 'center', 800, SANS);
+  text(ctx, 'REMAINING', 1162, 30, 15, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
+  circ(ctx, 1162, 60, 23, left === 0 ? TEAL : WARN);
   ctx.strokeStyle = GOLD;
   ctx.lineWidth = 2.6;
-  ctx.beginPath(); ctx.arc(1168, 72, 27, 0, Math.PI * 2); ctx.stroke();
-  text(ctx, String(left), 1168, 74, 34, '#fff8e6', 'center', 800, SANS);
+  ctx.beginPath(); ctx.arc(1162, 60, 23, 0, Math.PI * 2); ctx.stroke();
+  text(ctx, String(left), 1162, 62, 30, '#fff8e6', 'center', 800, SANS);
   // timer bar
   const frac = Math.max(0, game.timeLeft / game.stageTime);
   fillRR(ctx, 32, 90, W - 64, 9, 5, 'rgba(243,232,210,0.16)');
   fillRR(ctx, 32, 90, (W - 64) * frac, 9, 5, danger ? WARN : TEAL);
   // plate labels
-  text(ctx, 'ORIGINAL MEMORY', PLATE_L + PLATE_W / 2, 111, 16, 'rgba(243,232,210,0.85)', 'center', 700, SANS);
-  text(ctx, 'ALTERED MEMORY', PLATE_R + PLATE_W / 2, 111, 16, '#e8c98f', 'center', 700, SANS);
+  text(ctx, 'ORIGINAL MEMORY', PLATE_L + PLATE_W / 2, 108, 16, 'rgba(243,232,210,0.85)', 'center', 700, SANS);
+  text(ctx, 'ALTERED MEMORY', PLATE_R + PLATE_W / 2, 108, 16, '#e8c98f', 'center', 700, SANS);
   // plates
   drawPlate(PLATE_L, PLATE_Y, sc.draw, new Set());
   drawPlate(PLATE_R, PLATE_Y, sc.draw, activeAlt());
@@ -355,11 +388,12 @@ function drawPlay(now) {
     }
   }
   // found markers on both plates
-  for (const d of sc.diffs) {
+  for (const d of game.diffs) {
     if (!game.found.has(d.id)) continue;
     const born = game.foundAt.get(d.id) || 0;
-    drawMarker(PLATE_L + d.x, PLATE_Y + d.y, Math.min(34, d.r), born, now);
-    drawMarker(PLATE_R + d.x, PLATE_Y + d.y, Math.min(34, d.r), born, now);
+    const m = markerOf(d);
+    drawMarker(PLATE_L + m.x, PLATE_Y + m.y, m.r, born, now);
+    drawMarker(PLATE_R + m.x, PLATE_Y + m.y, m.r, born, now);
   }
   // miss ripples (both plates, so the eye compares the same spot)
   game.ripples = game.ripples.filter((r) => now - r.born < 550);
@@ -385,45 +419,50 @@ function drawPlay(now) {
     const age = (now - s.born) / s.life;
     star(ctx, s.x + s.vx * t, s.y + s.vy * t + 60 * t * t, 5 * (1 - age) + 1.5, '#ffd873', 1 - age);
   }
-  // bottom bar: progress dots, combo, score, actions
-  const dotsY = 640;
-  text(ctx, 'FOUND', 44, dotsY - 22, 14, 'rgba(243,232,210,0.7)', 'left', 700, SANS);
-  sc.diffs.forEach((d, i) => {
-    const x = 56 + i * 34;
-    circ(ctx, x, dotsY + 8, 11, game.found.has(d.id) ? TEAL : 'rgba(243,232,210,0.14)');
+  // message ribbon OUTSIDE the plates, so feedback never hides a detail;
+  // when quiet it carries the controls reminder instead
+  const ribbonY = PLATE_Y + PLATE_H + 10;
+  const showing = game.message && now < game.messageUntil;
+  const ribbonText = showing
+    ? game.message
+    : 'Click a changed detail on either plate · H hint · Esc pause · M mute';
+  const rw = Math.max(430, ribbonText.length * 9.6);
+  fillRR(ctx, W / 2 - rw / 2, ribbonY, rw, 28, 14, showing ? 'rgba(84,143,131,0.30)' : 'rgba(243,232,210,0.07)');
+  ctx.strokeStyle = showing ? GOLD : 'rgba(197,163,106,0.4)';
+  ctx.lineWidth = 1.8;
+  rr(ctx, W / 2 - rw / 2, ribbonY, rw, 28, 14);
+  ctx.stroke();
+  text(ctx, ribbonText, W / 2, ribbonY + 15, showing ? 18 : 15.5, showing ? PAPER : 'rgba(243,232,210,0.66)', 'center', showing ? 600 : 400, SANS);
+  // bottom bar: progress dots (lighting left to right), combo, score, actions
+  const barY = 666;
+  text(ctx, 'FOUND', 44, barY + 2, 14, 'rgba(243,232,210,0.7)', 'left', 700, SANS);
+  game.diffs.forEach((d, i) => {
+    const x = 118 + i * 32;
+    const lit = i < game.found.size;
+    circ(ctx, x, barY + 2, 11, lit ? TEAL : 'rgba(243,232,210,0.14)');
     ctx.strokeStyle = GOLD;
     ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.arc(x, dotsY + 8, 11, 0, Math.PI * 2); ctx.stroke();
-    if (game.found.has(d.id)) text(ctx, '✓', x, dotsY + 9, 14, '#fff8e6', 'center', 800, SANS);
+    ctx.beginPath(); ctx.arc(x, barY + 2, 11, 0, Math.PI * 2); ctx.stroke();
+    if (lit) text(ctx, '✓', x, barY + 3, 14, '#fff8e6', 'center', 800, SANS);
   });
   const chainLive = now < game.chainUntil && game.chain > 1;
   if (chainLive) {
     const remain = Math.min(1, Math.max(0, (game.chainUntil - now) / 8000));
-    fillRR(ctx, 430, 618, 190, 52, 12, 'rgba(195,110,86,0.22)');
+    fillRR(ctx, 452, barY - 24, 184, 50, 12, 'rgba(195,110,86,0.22)');
     ctx.strokeStyle = WARN;
     ctx.lineWidth = 2;
-    rr(ctx, 430, 618, 190, 52, 12);
+    rr(ctx, 452, barY - 24, 184, 50, 12);
     ctx.stroke();
-    text(ctx, `COMBO ×${comboMultiplier(game.chain).toFixed(1)}`, 525, 638, 23, '#ffd873', 'center', 800, SANS);
-    fillRR(ctx, 446, 656, 158 * remain, 6, 3, '#ffd873');
+    text(ctx, `COMBO ×${comboMultiplier(game.chain).toFixed(1)}`, 544, barY - 6, 22, '#ffd873', 'center', 800, SANS);
+    fillRR(ctx, 468, barY + 12, 152 * remain, 6, 3, '#ffd873');
   } else {
-    text(ctx, sc.place, 525, 644, 18, 'rgba(243,232,210,0.72)', 'center', 400, SERIF);
+    text(ctx, sc.place, 544, barY + 2, 18, 'rgba(243,232,210,0.72)', 'center', 400, SERIF);
   }
-  text(ctx, 'SCORE', 700, 624, 14, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
-  text(ctx, String(game.score), 700, 652, 30, PAPER, 'center', 800, SANS);
-  button('hint', 786, 618, 168, 52, `✦ HINT × ${game.hints}`, { size: 20 });
-  button('pause', 966, 618, 128, 52, game.paused ? '▶ RESUME' : '❚❚ PAUSE', { size: 18 });
-  button('mute', 1106, 618, 128, 52, audio.muted ? 'SOUND OFF' : 'SOUND ON', { size: 17 });
-  text(ctx, 'Click a changed detail on either plate · H hint · Esc pause · M mute', W / 2, 694, 15, 'rgba(243,232,210,0.62)', 'center', 400, SANS);
-  if (game.message && now < game.messageUntil) {
-    const w = Math.max(340, game.message.length * 10.5);
-    fillRR(ctx, W / 2 - w / 2, PLATE_Y + PLATE_H - 52, w, 40, 20, 'rgba(24,43,53,0.88)');
-    ctx.strokeStyle = GOLD;
-    ctx.lineWidth = 1.8;
-    rr(ctx, W / 2 - w / 2, PLATE_Y + PLATE_H - 52, w, 40, 20);
-    ctx.stroke();
-    text(ctx, game.message, W / 2, PLATE_Y + PLATE_H - 31, 19, PAPER, 'center', 600, SANS);
-  }
+  text(ctx, 'SCORE', 696, barY - 14, 14, 'rgba(243,232,210,0.7)', 'center', 700, SANS);
+  text(ctx, String(game.score), 696, barY + 14, 29, PAPER, 'center', 800, SANS);
+  button('hint', 770, barY - 24, 168, 50, `✦ HINT × ${game.hints}`, { size: 20 });
+  button('pause', 950, barY - 24, 128, 50, game.paused ? '▶ RESUME' : '❚❚ PAUSE', { size: 18 });
+  button('mute', 1090, barY - 24, 146, 50, audio.muted ? 'SOUND OFF' : 'SOUND ON', { size: 17 });
   if (game.paused) {
     ctx.fillStyle = 'rgba(16,28,36,0.72)';
     ctx.fillRect(0, 0, W, H);
@@ -459,11 +498,11 @@ function drawHow() {
   text(ctx, 'HOW TO PLAY', W / 2, 76, 44, PAPER, 'center', 700, SERIF);
   line(ctx, W / 2 - 180, 112, W / 2 + 180, 112, GOLD, 2.4);
   drawPlate(64, 168, SCENES[0].draw, new Set(), 0.62);
-  const alt = new Set(SCENES[0].diffs.map((d) => d.id));
+  const alt = new Set(SCENES[0].pool.slice(0, SCENES[0].count).map((d) => d.id));
   drawPlate(848, 168, SCENES[0].draw, alt, 0.62);
   text(ctx, 'ORIGINAL', 64 + PLATE_W * 0.31, 150, 16, 'rgba(243,232,210,0.85)', 'center', 700, SANS);
   text(ctx, 'ALTERED', 848 + PLATE_W * 0.31, 150, 16, '#e8c98f', 'center', 700, SANS);
-  const d0 = SCENES[0].diffs[0];
+  const d0 = SCENES[0].pool[0];
   drawMarker(64 + d0.x * 0.62, 168 + d0.y * 0.62, 24, performance.now() - 1000, performance.now());
   drawMarker(848 + d0.x * 0.62, 168 + d0.y * 0.62, 24, performance.now() - 1000, performance.now());
   const lines = [
@@ -498,8 +537,9 @@ function drawClear() {
   text(ctx, 'MEMORY RESTORED', W / 2, 74, 48, PAPER, 'center', 700, SERIF);
   text(ctx, `${sc.chapter} · ${sc.name} — every detail is home again.`, W / 2, 118, 20, '#e8c98f', 'center', 400, SERIF);
   drawPlate(W / 2 - PLATE_W * 0.42, 148, sc.draw, new Set(), 0.84);
-  for (const d of sc.diffs) {
-    drawMarker(W / 2 - PLATE_W * 0.42 + d.x * 0.84, 148 + d.y * 0.84, Math.min(28, d.r * 0.84), performance.now() - 1000, performance.now());
+  for (const d of game.diffs) {
+    const m = markerOf(d);
+    drawMarker(W / 2 - PLATE_W * 0.42 + m.x * 0.84, 148 + m.y * 0.84, m.r * 0.84, performance.now() - 1000, performance.now());
   }
   const y = 148 + PLATE_H * 0.84 + 44;
   statBlock(300, y, 'TIME LEFT', formatTime(game.timeLeft));
@@ -512,18 +552,19 @@ function drawClear() {
 
 function drawTimeout() {
   const sc = scene();
-  const left = remainingCount(sc.diffs, game.found);
+  const left = remainingCount(game.diffs, game.found);
   text(ctx, 'MEMORY UNRESOLVED', W / 2, 92, 48, PAPER, 'center', 700, SERIF);
   text(ctx, `${sc.name} faded with ${left} detail${left === 1 ? '' : 's'} still altered.`, W / 2, 140, 21, '#e8c98f', 'center', 400, SERIF);
   drawPlate(W / 2 - PLATE_W * 0.42, 176, sc.draw, activeAlt(), 0.84);
   ctx.fillStyle = 'rgba(24,43,53,0.35)';
   ctx.fillRect(W / 2 - PLATE_W * 0.42, 176, PLATE_W * 0.84, PLATE_H * 0.84);
-  for (const d of sc.diffs) {
+  for (const d of game.diffs) {
     if (game.found.has(d.id)) {
-      drawMarker(W / 2 - PLATE_W * 0.42 + d.x * 0.84, 176 + d.y * 0.84, Math.min(28, d.r * 0.84), performance.now() - 1000, performance.now());
+      const m = markerOf(d);
+      drawMarker(W / 2 - PLATE_W * 0.42 + m.x * 0.84, 176 + m.y * 0.84, m.r * 0.84, performance.now() - 1000, performance.now());
     }
   }
-  text(ctx, `Found ${game.found.size} of ${sc.diffs.length}`, W / 2, 176 + PLATE_H * 0.84 + 42, 24, PAPER, 'center', 700, SANS);
+  text(ctx, `Found ${game.found.size} of ${game.diffs.length}`, W / 2, 176 + PLATE_H * 0.84 + 42, 24, PAPER, 'center', 700, SANS);
   button('retry', W / 2 - 260, 176 + PLATE_H * 0.84 + 72, 240, 56, '↻ TRY AGAIN', { primary: true, size: 22 });
   button('quit', W / 2 + 20, 176 + PLATE_H * 0.84 + 72, 240, 56, 'TITLE', { size: 22 });
 }
@@ -535,7 +576,7 @@ function drawFinal() {
     const x = 52 + i * 240;
     drawPlate(x, 152, sc.draw, new Set(), 0.36);
     text(ctx, sc.name.replace('THE ', ''), x + PLATE_W * 0.18, 152 + PLATE_H * 0.36 + 30, 15, GOLD, 'center', 700, SANS);
-    text(ctx, `${sc.diffs.length} details ✓`, x + PLATE_W * 0.18, 152 + PLATE_H * 0.36 + 54, 15, 'rgba(243,232,210,0.8)', 'center', 400, SANS);
+    text(ctx, `${sc.count} details ✓`, x + PLATE_W * 0.18, 152 + PLATE_H * 0.36 + 54, 15, 'rgba(243,232,210,0.8)', 'center', 400, SANS);
   });
   const accuracy = game.totalClicks ? (TOTAL_DIFFS / game.totalClicks) : 1;
   const y = 452;
@@ -643,7 +684,8 @@ resize();
 // Real game states, posed through the same rules a player uses, so the
 // entry screenshots show genuine play: markers, counter, timer, hints.
 function pose(stageIndex, foundIds, opts = {}) {
-  startStage(stageIndex, false);
+  startStage(stageIndex, false, 1);
+  game.diffs = scene().pool.slice(0, scene().count);
   const now = performance.now();
   for (const id of foundIds) {
     game.found.add(id);
@@ -655,7 +697,7 @@ function pose(stageIndex, foundIds, opts = {}) {
   game.chain = opts.chain ?? 0;
   game.chainUntil = now + 7000;
   if (opts.hintId) {
-    game.hintDiff = scene().diffs.find((d) => d.id === opts.hintId);
+    game.hintDiff = game.diffs.find((d) => d.id === opts.hintId);
     game.hintUntil = now + 60000;
   }
   if (opts.message) say(opts.message, 600);
@@ -679,13 +721,13 @@ if (shotMode === 'cover') {
 } else if (shotMode === 'collection') {
   game.screen = 'collection';
 } else if (shotMode === 'clear') {
-  pose(0, SCENES[0].diffs.map((d) => d.id), { score: 1320, timeLeft: 64 });
+  pose(0, SCENES[0].pool.slice(0, SCENES[0].count).map((d) => d.id), { score: 1320, timeLeft: 64 });
   game.stageScore = 1320;
   game.screen = 'clear';
 } else if (params.has('stage')) {
   const idx = Math.min(SCENES.length - 1, Math.max(0, Number(params.get('stage')) || 0));
-  const n = Math.min(SCENES[idx].diffs.length - 1, Math.max(0, Number(params.get('found')) || 0));
-  pose(idx, SCENES[idx].diffs.slice(0, n).map((d) => d.id), { score: 900, chain: n > 1 ? 2 : 0 });
+  const n = Math.min(SCENES[idx].count - 1, Math.max(0, Number(params.get('found')) || 0));
+  pose(idx, SCENES[idx].pool.slice(0, n).map((d) => d.id), { score: 900, chain: n > 1 ? 2 : 0 });
 }
 
 // ----------------------------------------------------------------- loop
@@ -720,4 +762,4 @@ function tick(now) {
 requestAnimationFrame(tick);
 
 // Exposed for the maker's own verification (not used by the game itself).
-window.__atlas = { game, SCENES, startStage, onPlateClick, useHint, TOTAL_DIFFS };
+window.__atlas = { game, SCENES, startStage, onPlateClick, useHint, TOTAL_DIFFS, selectDiffs };
