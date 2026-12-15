@@ -375,15 +375,20 @@ function drawPlay(now) {
   if (game.hintDiff && now < game.hintUntil) {
     const pulse = 0.55 + 0.45 * Math.sin(now / 160);
     for (const ox of [PLATE_L, PLATE_R]) {
-      ctx.save();
-      ctx.globalAlpha = 0.35 + 0.4 * pulse;
-      ctx.strokeStyle = '#ffd873';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 8]);
-      ctx.beginPath();
-      ctx.arc(ox + game.hintDiff.x, PLATE_Y + game.hintDiff.y, game.hintDiff.r + 22 + pulse * 6, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      // A dark under-stroke keeps the gold dashes readable on the
+      // bright garden and market plates, not only on night scenes.
+      for (const [style, width, offset] of [['rgba(43,32,20,0.6)', 7.5, 9], ['#ffd873', 4, 0]]) {
+        ctx.save();
+        ctx.globalAlpha = 0.4 + 0.45 * pulse;
+        ctx.strokeStyle = style;
+        ctx.lineWidth = width;
+        ctx.setLineDash([10, 8]);
+        ctx.lineDashOffset = offset;
+        ctx.beginPath();
+        ctx.arc(ox + game.hintDiff.x, PLATE_Y + game.hintDiff.y, game.hintDiff.r + 22 + pulse * 6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
       circ(ctx, ox + game.hintDiff.x, PLATE_Y + game.hintDiff.y, game.hintDiff.r + 30, 'rgba(255,216,115,0.10)');
     }
   }
@@ -709,7 +714,7 @@ function pose(stageIndex, foundIds, opts = {}) {
 if (shotMode === 'cover') {
   pose(4, ['f-moon', 'f-lantern-a', 'f-sail'], { score: 2450, timeLeft: 161, hints: 2, chain: 3, message: 'Restored: the festival boat’s sail.  +175' });
 } else if (shotMode === 'market') {
-  pose(2, ['m-awning', 'm-apples'], { score: 1180, timeLeft: 128, hints: 1, chain: 2, message: 'Restored: the pile of apples.  +150' });
+  pose(2, ['m-sign', 'm-apples'], { score: 1180, timeLeft: 128, hints: 1, chain: 2, message: 'Restored: the crate of oranges.  +150' });
 } else if (shotMode === 'hint') {
   pose(1, ['g-flower', 'g-rose'], { score: 960, timeLeft: 104, hints: 1, chain: 2, hintId: 'g-butterfly', message: 'The atlas glows near a changed detail…  −10 seconds' });
 } else if (shotMode === 'final') {

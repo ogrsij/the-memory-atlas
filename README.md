@@ -8,9 +8,12 @@
 
 Five plates of a travelling atlas have been quietly altered: a sleeping
 harbor, a glass garden, a Sunday market, a celestial room, and a lantern
-festival. Each plate is drawn twice from one shared scene — the original
-memory and the altered one — with 39 changed details hidden across the
-five chapters (5 / 7 / 8 / 9 / 10). Click a difference on either plate to
+festival. Each plate is one shared gouache painting shown twice — the
+original memory and the altered one — with a layer of small painted
+objects carrying the differences, so the two sides can only ever differ
+where a detail was changed. 39 details are hidden across the five
+chapters (5 / 7 / 8 / 9 / 10), dealt fresh each expedition from a pool
+of 70 candidates. Click a difference on either plate to
 restore it in a wash of gold light; twin markers seal the repair and the
 altered plate heals. Beat the timer, chain combos up to ×3, spend two
 hints wisely (H), and mind the wrong clicks (−5 seconds). Restore every
